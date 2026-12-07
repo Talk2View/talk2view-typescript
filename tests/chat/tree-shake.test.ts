@@ -41,15 +41,18 @@ import { afterAll, describe, expect, it } from 'vitest';
 // All three measured again on 2026-12-07 for 0.29.0, with the retired-model
 // fallback (the `modelSwitched` event, the replacement on every send path and
 // the notice in both panels), at 41.8 / 12.96, 127.2 / 41.80 and
-// 1209.1 / 377.08 KB.
+// 1209.1 / 377.08 KB; and again the same day after the review fixes (the
+// replacement on a recovered session, a refused-effort retry and an identity
+// change, and the notice gated on the end-user's pick), at 42.0 / 13.03,
+// 127.5 / 41.91 and 1209.7 / 377.35 KB.
 // These are the numbers the README and docs/chat.md quote; change them together.
 // Previously 11.14 / 40.25 / 372.38 KB gzip (2026-09-24, after the voice agent
 // landed behind a lazy facade), and before that 9.35 / 39.93 / 361.77
 // (2026-09-18, no splitting).
 const MEASURED = {
-  core: { raw: 41.8, gzip: 12.96 },
-  ui: { raw: 127.2, gzip: 41.8 },
-  chat: { raw: 1209.1, gzip: 377.08 },
+  core: { raw: 42.0, gzip: 13.03 },
+  ui: { raw: 127.5, gzip: 41.91 },
+  chat: { raw: 1209.7, gzip: 377.35 },
 };
 
 /**
@@ -197,12 +200,16 @@ describe('what a consumer pays for the entry points they use', () => {
       expect(core.modules.has('dist/voice-elevenlabs.js')).toBe(false);
       expect(core.lazyModules.has('dist/voice-elevenlabs.js')).toBe(true);
 
-      // Raw fence: 42 KB against the 41.8 KB measured on 2026-12-07.
+      // Raw fence: 42.3 KB against the 42.0 KB measured on 2026-12-07.
       // Re-based that day from 40.5 KB (40.15 measured on 2026-11-14) for the
-      // retired-model fallback, on the same rule as the gzip fence below.
-      expect(core.rawKB).toBeLessThan(42);
-      // Fence, not a budget: 13 KB gzip against the 12.96 KB measured on
-      // 2026-12-07, which leaves 0.04 KB. Re-based that day from 12.5 KB
+      // retired-model fallback and its review fixes, on the same rule as the
+      // gzip fence below.
+      expect(core.rawKB).toBeLessThan(42.3);
+      // Fence, not a budget: 13.06 KB gzip against the 13.03 KB measured on
+      // 2026-12-07, which leaves 0.03 KB. Re-based that day (first to 13 KB
+      // at 12.96, then here after the review fixes: the replacement on a
+      // recovered session, a refused-effort retry and an identity change)
+      // from 12.5 KB
       // (12.47 measured on 2026-11-14) for the retired-model fallback:
       // reading `model_switched` from the stream and the session, the
       // `modelSwitched` event, and sending the replacement in place of a
@@ -214,7 +221,7 @@ describe('what a consumer pays for the entry points they use', () => {
       // the fence then, with a date, rather than widening it by reflex. The `t2v.voice` facade (~1.6 KB gzip) is in
       // core; the voice controller and the voice libraries stay lazy chunks
       // (asserted above).
-      expect(core.gzipKB).toBeLessThan(13);
+      expect(core.gzipKB).toBeLessThan(13.06);
     },
     120_000,
   );

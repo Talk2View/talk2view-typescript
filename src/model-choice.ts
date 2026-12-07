@@ -148,14 +148,26 @@ export function preferencesAfterEffortRefusal(
 }
 
 /**
- * The preference write that follows a retired model (`modelSwitched`): the
- * replacement and its effort, for either `source`, since both were the
- * end-user's own pick. `reasoningEffort` is always a key, `undefined` when the
+ * The preference write that follows a retired model (`modelSwitched`), given
+ * the model the chat would send now (`current.model`: the stored pick, else
+ * the configured model).
+ *
+ * The replacement and its effort when the retired model is that one, or when
+ * there is none. `reasoningEffort` is always a key, `undefined` when the
  * engine sent none, so an effort chosen for the retired model is cleared
- * rather than refused on the next turn. Null for an image switch: the stored
- * preferences hold no image model.
+ * rather than refused on the next turn.
+ *
+ * Null, nothing to store, when the chat would send another model: the switch
+ * was of a model the end-user is not using, such as a host's retired
+ * configured model reported when a session is created. Null for an image
+ * switch too: the stored preferences hold no image model.
  */
-export function preferencesAfterModelSwitch(s: ModelSwitched): Partial<UserPreferences> | null {
+export function preferencesAfterModelSwitch(
+  s: ModelSwitched,
+  current: Pick<ModelChoice, 'model'>,
+): Partial<UserPreferences> | null {
   if (s.kind !== 'llm') return null;
+  const pick = present(current.model);
+  if (pick && pick !== s.from) return null;
   return { model: s.to, reasoningEffort: s.toEffort };
 }

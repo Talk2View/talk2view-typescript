@@ -3,40 +3,59 @@
 /**
  * The line under the header that says a retired model was replaced, e.g.
  * "Claude Haiku 4.5 is no longer available, so this chat switched to Gemini
- * 3.8 Flash." One line, cut short with the full text in its title, until the
+ * 3.8 Flash." Up to two lines, with the full text in its title, until the
  * end-user dismisses it. A new switch replaces it.
  *
- * It listens to the client itself; storing the replacement as the end-user's
- * pick is the provider's job.
+ * The text lives in the provider, which decides when there is one; this only
+ * shows it. The live region stays mounted, empty, so a screen reader
+ * announces the text when it arrives; it takes `role="status"` only while it
+ * has something to say, so an empty one is not counted as a status.
  */
-import { useEffect, useState, type FC } from 'react';
+import { useRef, type FC } from 'react';
 import { XIcon } from 'lucide-react';
-import { modelSwitchedNotice } from '../model-switched.js';
 import { useChatContext } from './provider.js';
 
 export const ModelSwitchedNotice: FC = () => {
-  const { client } = useChatContext();
-  const [notice, setNotice] = useState<string | null>(null);
+  const { modelNotice, dismissModelNotice } = useChatContext();
+  const region = useRef<HTMLDivElement>(null);
 
-  useEffect(() => client.on('modelSwitched', (switched) => setNotice(modelSwitchedNotice(switched))), [client]);
+  const dismiss = () => {
+    // Focus would otherwise fall to the page: send it to the composer, or to
+    // the chat's heading when the composer is behind another view.
+    const shell = region.current?.closest('.t2v-chat-shell');
+    const thread = shell?.querySelector<HTMLElement & { inert?: boolean }>('.aui-modal-thread');
+    const composer = thread?.inert ? null : shell?.querySelector<HTMLElement>('textarea');
+    dismissModelNotice();
+    (composer ?? shell?.querySelector<HTMLElement>('h2[tabindex="-1"]'))?.focus();
+  };
 
-  if (!notice) return null;
   return (
     <div
-      role="status"
-      className="t2v-chat-notice bg-muted text-foreground border-foreground/10 flex shrink-0 items-center gap-2 border-b ps-3.5 pe-2 py-1.5 text-xs"
+      ref={region}
+      aria-live="polite"
+      aria-atomic="true"
+      role={modelNotice ? 'status' : undefined}
+      className={
+        modelNotice
+          ? 't2v-chat-notice bg-muted text-foreground border-foreground/10 flex shrink-0 items-center gap-2 border-b ps-3.5 pe-2 py-1.5 text-xs'
+          : undefined
+      }
     >
-      <span title={notice} className="min-w-0 flex-1 truncate">
-        {notice}
-      </span>
-      <button
-        type="button"
-        aria-label="Dismiss"
-        onClick={() => setNotice(null)}
-        className="text-muted-foreground hover:text-foreground inline-flex size-6 shrink-0 items-center justify-center rounded-md"
-      >
-        <XIcon className="size-3.5" />
-      </button>
+      {modelNotice ? (
+        <>
+          <span title={modelNotice} className="min-w-0 flex-1 line-clamp-2">
+            {modelNotice}
+          </span>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={dismiss}
+            className="text-muted-foreground hover:text-foreground inline-flex size-6 shrink-0 items-center justify-center rounded-md"
+          >
+            <XIcon className="size-3.5" />
+          </button>
+        </>
+      ) : null}
     </div>
   );
 };

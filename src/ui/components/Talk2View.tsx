@@ -63,6 +63,9 @@ function InnerProvider({
   // Read by the refusal listeners below without re-subscribing on every change.
   const currentPreferences = useRef(preferences);
   currentPreferences.current = preferences;
+  // The model the next message is sent with, read by the modelSwitched listener.
+  const currentModel = useRef(resolvedModel);
+  currentModel.current = resolvedModel;
 
   // Inject theme + fonts + component styles
   useEffect(() => {
@@ -121,12 +124,15 @@ function InnerProvider({
         if (refusal.reasoningEffort !== null) applyRefusal(refusal);
       }),
       t2v.on('reasoningEffortUnsupported', applyRefusal),
-      // A retired model was replaced: store the replacement (and its effort),
-      // so the picker shows it and the next message sends it, and say so.
+      // A retired model was replaced. When it is the one this panel sends,
+      // store the replacement (and its effort), so the picker shows it and the
+      // next message sends it, and say so. A switch of another model (the
+      // host's configured one, reported when a session is created) leaves the
+      // end-user's pick alone and says nothing. Image switches are always told.
       t2v.on('modelSwitched', (s) => {
-        const next = preferencesAfterModelSwitch(s);
+        const next = preferencesAfterModelSwitch(s, { model: currentModel.current });
         if (next) updatePreferences(next);
-        setModelNotice(modelSwitchedNotice(s));
+        if (next || s.kind === 'image') setModelNotice(modelSwitchedNotice(s));
       }),
     ];
     return () => unsubs.forEach((u) => u());

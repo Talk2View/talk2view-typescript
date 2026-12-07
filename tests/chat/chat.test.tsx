@@ -371,8 +371,9 @@ describe('<Talk2ViewChat> when a model is retired', () => {
     await waitFor(() => expect(noticeEl()).not.toBeNull());
     const notice = noticeEl()!;
     expect(notice.textContent).toBe(NOTICE);
-    // One line: the full text is in the title when it is cut short.
+    // Up to two lines; the full text is in the title when it is cut short.
     expect(notice.querySelector('[title]')?.getAttribute('title')).toBe(NOTICE);
+    expect(notice.getAttribute('title')).toBeNull();
     expect(notice.previousElementSibling).toBe(container.querySelector('.t2v-chat-header'));
     expect(JSON.parse(getUserPreferences() ?? '{}')).toEqual({ model: 'gemini-4-hydrogen-private', reasoningEffort: 'low' });
   });
@@ -385,9 +386,65 @@ describe('<Talk2ViewChat> when a model is retired', () => {
     await waitFor(() => expect(noticeEl()).not.toBeNull());
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(noticeEl()).toBeNull();
+    // The live region stays, empty, and focus goes to the composer, not the page.
+    expect(document.querySelector('.t2v-chat-shell [aria-live="polite"]')?.textContent).toBe('');
+    expect(document.activeElement?.tagName).toBe('TEXTAREA');
     // A new switch shows its own notice.
     emit(t2v, { ...SWITCH, kind: 'image', from: 'gemini-3.1-flash-image', fromName: undefined, to: 'gemini-3-pro-image', toName: undefined, toEffort: undefined });
     expect(await screen.findByText('gemini-3.1-flash-image is no longer available, so new images use gemini-3-pro-image.')).toBeTruthy();
+  });
+
+  /** A client whose engine reports, on POST /v1/sessions, that its configured model was retired. */
+  function retiredConfigClient() {
+    const t2v = new Talk2View({ partnerKey: 'pk_test_x', model: 'gemini-4-argon' });
+    const transport = (t2v as unknown as { client: { request: ReturnType<typeof vi.fn>; streamRequest: ReturnType<typeof vi.fn> } }).client;
+    transport.request.mockImplementation(async (path: string) => path === '/v1/sessions'
+      ? {
+          session_id: 's1', thread_id: 'th1', model: 'gemini-4-hydrogen-private',
+          model_switched: { kind: 'llm', reason: 'retired', from: 'gemini-4-argon', from_name: 'Google: Gemini 4 Argon',
+            to: 'gemini-4-hydrogen-private', to_effort: 'low', source: 'request' },
+        }
+      : { data: [] });
+    transport.streamRequest.mockImplementation(async function* () {
+      yield { id: 't', object: 'chat.completion.chunk', created: 0, model: 'm', thread_id: 'th1',
+        choices: [{ index: 0, delta: { content: 'Hi' }, finish_reason: 'stop' }] };
+    });
+    return { t2v, transport };
+  }
+  async function sendSuggestion(t2v: Talk2View, transport: { streamRequest: ReturnType<typeof vi.fn> }) {
+    render(<Talk2ViewChat client={t2v} welcome={{ suggestions: ['A'] }} />);
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: /^A$/ }));
+    });
+    await waitFor(() => expect(transport.streamRequest).toHaveBeenCalled());
+  }
+
+  it('a switch of the configured model leaves a different stored pick alone and says nothing', async () => {
+    setUserPreferences(JSON.stringify({ model: 'medgemma-27b' }));
+    const { t2v, transport } = retiredConfigClient();
+    const seen: unknown[] = [];
+    t2v.on('modelSwitched', (s) => seen.push(s));
+    await sendSuggestion(t2v, transport);
+    await waitFor(() => expect(seen).toHaveLength(1));
+    expect(transport.streamRequest.mock.calls[0]![1]).toMatchObject({ model: 'medgemma-27b' });
+    expect(JSON.parse(getUserPreferences() ?? '{}')).toEqual({ model: 'medgemma-27b' });
+    expect(screen.queryByText(/no longer available/)).toBeNull();
+  });
+
+  it('a switch of the configured model is stored and told when nothing is stored', async () => {
+    const { t2v, transport } = retiredConfigClient();
+    await sendSuggestion(t2v, transport);
+    expect(await screen.findByText(
+      'Google: Gemini 4 Argon is no longer available, so this chat switched to gemini-4-hydrogen-private.')).toBeTruthy();
+    expect(JSON.parse(getUserPreferences() ?? '{}')).toEqual({ model: 'gemini-4-hydrogen-private', reasoningEffort: 'low' });
+  });
+
+  it('a switch of the stored pick is stored and told', async () => {
+    setUserPreferences(JSON.stringify({ model: 'gemini-4-argon', reasoningEffort: 'high' }));
+    const { t2v, transport } = retiredConfigClient();
+    await sendSuggestion(t2v, transport);
+    expect(await screen.findByText(/no longer available/)).toBeTruthy();
+    expect(JSON.parse(getUserPreferences() ?? '{}')).toEqual({ model: 'gemini-4-hydrogen-private', reasoningEffort: 'low' });
   });
 
   it('the settings view shows the new model selected', async () => {

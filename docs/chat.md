@@ -490,8 +490,8 @@ Stated plainly, because it is large.
 | | gzip |
 |---|---|
 | `@talk2view/sdk` (the core client) | 13.0 KB |
-| `@talk2view/sdk/ui` (the previous chat panel) | 41.8 KB |
-| **`@talk2view/sdk/chat`** | **377.1 KB** |
+| `@talk2view/sdk/ui` (the previous chat panel) | 41.9 KB |
+| **`@talk2view/sdk/chat`** | **377.4 KB** |
 | A whole page containing the chat and React | ~438 KB |
 
 The first three exclude React and React DOM, which your app already has. The
