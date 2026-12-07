@@ -1,0 +1,19 @@
+{
+  "phases": [
+    [
+      {
+        "type": "model_switched",
+        "kind": "llm",
+        "reason": "retired",
+        "from": "claude-haiku-4-5",
+        "fromName": "Anthropic: Claude Haiku 4.5",
+        "to": "gemini-3.8-flash",
+        "toName": "Google: Gemini 3.8 Flash",
+        "toEffort": "low",
+        "source": "request"
+      },
+      { "type": "text", "content": "Hello." },
+      { "type": "done", "threadId": "thread_contract" }
+    ]
+  ]
+}

@@ -1,0 +1,2 @@
+# Byte-exact copies of the engine contract fixtures: never normalise line endings.
+tests/core/fixtures/*.sse -text
