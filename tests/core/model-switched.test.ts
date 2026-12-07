@@ -94,6 +94,9 @@ describe('parseModelSwitched', () => {
       { kind: 'audio', reason: 'retired', from: 'a', to: 'b', source: 'request' },
       { kind: 'llm', from: 'a', to: null },
       { kind: 'llm', from: '', to: 'b' },
+      // Stricter than the minimum: reason and source are required too.
+      { kind: 'llm', from: 'a', to: 'b', source: 'request' },
+      { kind: 'llm', reason: 'retired', from: 'a', to: 'b' },
     ]) {
       expect(parseModelSwitched(value)).toBeNull();
     }

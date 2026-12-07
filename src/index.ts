@@ -246,6 +246,9 @@ export class Talk2View {
           this.auth.signingOut !== true &&
           (this._messages.length > 0 || this._isLoading);
         this._authUserId = userId;
+        // The engine picks a retired model's replacement for one end-user's
+        // plan; whoever comes next gets their own.
+        this._retired.clear();
         this.endVoiceCallForIdentityChange(previousId, userId);
         this.resetSessionForIdentityChange();
         if (forget) this.forgetConversation();
@@ -286,10 +289,13 @@ export class Talk2View {
    * Create a new chat session.
    */
   async createSession(): Promise<T2VSession> {
-    const choice = this.replaceRetired({
+    const withoutEffort = this._createSessionWithoutEffort;
+    const replaced = this.replaceRetired({
       model: this.config.model,
-      reasoningEffort: this._createSessionWithoutEffort ? undefined : this.config.reasoningEffort,
+      reasoningEffort: withoutEffort ? undefined : this.config.reasoningEffort,
     });
+    // Retrying a refused effort: the replacement's model only, not its effort.
+    const choice = withoutEffort ? { model: replaced.model } : replaced;
     const response = await this.client.request<CreateSessionResponse>('/v1/sessions', {
       method: 'POST',
       body: JSON.stringify({
@@ -472,12 +478,19 @@ export class Talk2View {
       await this.createSession();
     }
 
-    // A retired model (the turn's or the config's) goes out as its replacement,
-    // with the replacement's effort; with none retired the options go as given.
+    yield* this.observeSwitches(this.sendWithSessionRecovery(this.currentSession!, message, this.withReplacement(options)));
+  }
+
+  /**
+   * The turn's options with a retired model (the turn's or the config's)
+   * replaced, with the replacement's effort. With none retired, `options`
+   * itself, so the request is the one 0.28.0 sends.
+   */
+  private withReplacement<T extends ModelChoice>(options: T | undefined): T | undefined {
     const choice = turnChoice(options, this.config);
     const replaced = this.replaceRetired(choice);
-    const turn = replaced === choice ? options : { ...options, model: replaced.model, reasoningEffort: replaced.reasoningEffort };
-    yield* this.observeSwitches(this.sendWithSessionRecovery(this.currentSession!, message, turn));
+    if (replaced === choice) return options;
+    return { ...options, model: replaced.model, reasoningEffort: replaced.reasoningEffort } as T;
   }
 
   /**
@@ -554,7 +567,8 @@ export class Talk2View {
     // gone, and resending it would land in the wrong (or no) chat.
     if (!this.isCurrentSession(newSession)) return;
     this.emitter.emit('sessionRecovered', newSession.id);
-    yield* newSession.sendMessage(message, options);
+    // The new session may have reported a switch: resend with the replacement.
+    yield* newSession.sendMessage(message, this.withReplacement(options));
   }
 
   /**
@@ -1157,7 +1171,12 @@ export class Talk2View {
         this._lastUserReasoningEffort = s.toEffort;
       }
     }
-    this.emitter.emit('modelSwitched', s);
+    // A listener's mistake must not fail the turn the signal came with.
+    try {
+      this.emitter.emit('modelSwitched', s);
+    } catch (err) {
+      console.warn('[Talk2View] A modelSwitched listener threw:', err);
+    }
   }
 
   /**
@@ -1345,7 +1364,11 @@ export class Talk2View {
     const refused = this._retryWithoutEffort;
     const lastModel = this._lastUserModel || (refused ? this.config.model || refused.model || undefined : undefined);
     // A model retired since the turn was sent goes as its replacement.
-    const { model, reasoningEffort } = this.replaceRetired({ model: lastModel, reasoningEffort: lastEffort });
+    // After a refused effort, the replacement's model only: its effort may be
+    // the one refused.
+    const replaced = this.replaceRetired({ model: lastModel, reasoningEffort: lastEffort });
+    const model = replaced.model;
+    const reasoningEffort = refused ? lastEffort : replaced.reasoningEffort;
     // The refusal may have come from creating the session (POST /v1/sessions
     // sends the configured effort), and a lost session is replaced mid-turn:
     // any session this retry creates leaves the refused effort out as well.
@@ -1444,6 +1467,7 @@ export type {
   T2VConfig,
   ReasoningEffort,
   ModelSwitched,
+  ModelSwitchedWire,
   User,
   Attachment,
   AttachmentContentPart,

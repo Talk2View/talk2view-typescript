@@ -6,7 +6,11 @@
  * one 0.28.0 sends.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { T2VError } from '../../src/errors';
 import type { ChatCompletionChunk, ModelSwitched } from '../../src/types';
+
+// The auth-state callback the client registers, to drive identity changes.
+const auth = vi.hoisted(() => ({ cb: null as null | ((user: unknown) => void) }));
 
 const request = vi.fn();
 const streamRequest = vi.fn();
@@ -18,8 +22,12 @@ vi.mock('../../src/client', () => ({
 
 vi.mock('../../src/auth', () => ({
   T2VAuth: vi.fn().mockImplementation(function () { return {
-    onAuthStateChange: vi.fn(),
+    onAuthStateChange: vi.fn((fn: (user: unknown) => void) => {
+      auth.cb = fn;
+      return () => {};
+    }),
     getUser: vi.fn().mockReturnValue(null),
+    isAnonymous: vi.fn().mockReturnValue(false),
   }; }),
 }));
 
@@ -54,6 +62,14 @@ const textChunk = (content: string): ChatCompletionChunk =>
 const stopChunk = (): ChatCompletionChunk => ({ ...base, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
 const errorChunk = (): ChatCompletionChunk =>
   ({ ...base, choices: [{ index: 0, delta: {} }], error: { type: 'internal_error', message: 'Something went wrong' } } as unknown as ChatCompletionChunk);
+
+/** A stream that throws before yielding anything — a refused request. */
+function throwingStream(error: unknown) {
+  return async function* () {
+    throw error;
+    yield undefined as never;
+  };
+}
 
 function yieldingStream(...chunks: ChatCompletionChunk[]) {
   return async function* () {
@@ -264,5 +280,123 @@ describe('no switch, no change', () => {
       model: 'gemini-4-argon',
       reasoning_effort: 'medium',
     });
+  });
+});
+
+describe('edge cases', () => {
+  const wire = (from: string, to: string, to_effort?: string) => ({ ...LLM_WIRE, from, to, ...(to_effort ? { to_effort } : { to_effort: undefined }) });
+
+  it('a session recovered mid-turn resends with the replacement', async () => {
+    sessionAnswer = (n) => n === 2
+      ? { session_id: 's2', thread_id: 'th2', model: 'gemini-4-hydrogen-private', model_switched: LLM_WIRE }
+      : { session_id: `s${n}`, thread_id: `th${n}`, model: 'm' };
+    streamRequest
+      .mockImplementationOnce(throwingStream(new T2VError('Session not found', 'not_found', 404)))
+      .mockImplementation(yieldingStream(stopChunk()));
+    const t2v = newClient({ model: 'gemini-4-argon' });
+    const seen: ModelSwitched[] = [];
+    t2v.on('modelSwitched', (s) => { seen.push(s); });
+    await t2v.sendMessage('hi');
+    expect(turnBody(0).model).toBe('gemini-4-argon');
+    expect(turnBody(1)).toMatchObject({ model: 'gemini-4-hydrogen-private', reasoning_effort: 'low' });
+    expect(seen).toHaveLength(1);
+  });
+
+  it('retry after a refused effort sends the replacement\'s model without its effort', async () => {
+    const refused = new T2VError("Model gemini-4-hydrogen-private does not support reasoning effort 'low'", 'reasoning_effort_not_supported', 400, undefined, undefined,
+      { model: 'gemini-4-hydrogen-private', reasoningEffort: 'low', supportedReasoningEfforts: ['medium'] });
+    streamRequest
+      .mockImplementationOnce(yieldingStream(switchChunk(), stopChunk()))
+      .mockImplementationOnce(throwingStream(refused))
+      .mockImplementation(yieldingStream(stopChunk()));
+    const t2v = newClient({ model: 'gemini-4-argon' });
+    await t2v.sendMessage('hi');
+    await t2v.sendMessage('again');
+    expect(turnBody(1)).toMatchObject({ model: 'gemini-4-hydrogen-private', reasoning_effort: 'low' });
+    await t2v.retryLastMessage();
+    expect(turnBody(2).model).toBe('gemini-4-hydrogen-private');
+    expect('reasoning_effort' in turnBody(2)).toBe(false);
+  });
+
+  it('a session a refused-effort retry creates names the replacement without its effort', async () => {
+    const refused = new T2VError("Model gemini-4-hydrogen-private does not support reasoning effort 'low'", 'reasoning_effort_not_supported', 400, undefined, undefined,
+      { model: 'gemini-4-hydrogen-private', reasoningEffort: 'low', supportedReasoningEfforts: ['medium'] });
+    streamRequest.mockImplementationOnce(yieldingStream(switchChunk(), stopChunk())).mockImplementation(yieldingStream(stopChunk()));
+    const t2v = newClient({ model: 'gemini-4-argon', reasoningEffort: 'high' });
+    await t2v.sendMessage('hi');
+    t2v.clearSession();
+    let creates = 0;
+    request.mockImplementation(async (endpoint: string) => {
+      if (endpoint !== '/v1/sessions') return {};
+      creates++;
+      if (creates === 1) throw refused;
+      return { session_id: 's9', thread_id: 'th9', model: 'gemini-4-hydrogen-private' };
+    });
+    await t2v.sendMessage('again');
+    await t2v.retryLastMessage();
+    expect(sessionBodies().slice(1)).toEqual([
+      { model: 'gemini-4-hydrogen-private', reasoning_effort: 'low' },
+      { model: 'gemini-4-hydrogen-private' },
+    ]);
+    expect('reasoning_effort' in turnBody(1)).toBe(false);
+  });
+
+  it('a new end-user starts with no stored switches', async () => {
+    streamRequest.mockImplementationOnce(yieldingStream(switchChunk(), stopChunk())).mockImplementation(yieldingStream(stopChunk()));
+    const t2v = newClient();
+    auth.cb!({ id: 'u1' });
+    await t2v.sendMessage('hi', { model: 'gemini-4-argon' });
+    auth.cb!({ id: 'u2' });
+    await t2v.sendMessage('again', { model: 'gemini-4-argon' });
+    expect(turnBody(1).model).toBe('gemini-4-argon');
+  });
+
+  it('a listener that throws does not fail the turn', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    streamRequest.mockImplementation(yieldingStream(switchChunk(), textChunk('Hi'), stopChunk()));
+    const t2v = newClient();
+    t2v.on('modelSwitched', () => { throw new Error('listener bug'); });
+    await t2v.sendMessage('hi', { model: 'gemini-4-argon' });
+    expect(t2v.error).toBeNull();
+    expect(t2v.messages.at(-1)!.content).toBe('Hi');
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('follows a chain of switches, with the last one\'s effort', async () => {
+    streamRequest
+      .mockImplementationOnce(yieldingStream(switchChunk(wire('a', 'b', 'high')), stopChunk()))
+      .mockImplementationOnce(yieldingStream(switchChunk(wire('b', 'c')), stopChunk()))
+      .mockImplementation(yieldingStream(stopChunk()));
+    const t2v = newClient();
+    await t2v.sendMessage('1', { model: 'a' });
+    await t2v.sendMessage('2', { model: 'b' });
+    await t2v.sendMessage('3', { model: 'a', reasoningEffort: 'medium' });
+    expect(turnBody(2).model).toBe('c');
+    expect('reasoning_effort' in turnBody(2)).toBe(false);
+  });
+
+  it('a model switched back to is no longer replaced', async () => {
+    streamRequest
+      .mockImplementationOnce(yieldingStream(switchChunk(wire('a', 'b')), stopChunk()))
+      .mockImplementationOnce(yieldingStream(switchChunk(wire('b', 'a')), stopChunk()))
+      .mockImplementation(yieldingStream(stopChunk()));
+    const t2v = newClient();
+    await t2v.sendMessage('1', { model: 'a' });
+    await t2v.sendMessage('2', { model: 'b' });
+    await t2v.sendMessage('3', { model: 'a' });
+    await t2v.sendMessage('4', { model: 'b' });
+    expect(turnBody(1).model).toBe('b');
+    expect(turnBody(2).model).toBe('a');
+    expect(turnBody(3).model).toBe('a');
+  });
+
+  it('two clients do not share switches', async () => {
+    streamRequest.mockImplementationOnce(yieldingStream(switchChunk(), stopChunk())).mockImplementation(yieldingStream(stopChunk()));
+    const first = newClient();
+    const second = newClient();
+    await first.sendMessage('hi', { model: 'gemini-4-argon' });
+    await second.sendMessage('hi', { model: 'gemini-4-argon' });
+    expect(turnBody(1).model).toBe('gemini-4-argon');
   });
 });
