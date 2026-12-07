@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-07
+
+### Added
+
+- **`modelSwitched` event.** When the model a message or a new chat asks for has been retired, the engine answers with a default and says so; `t2v.on('modelSwitched', (s) => ...)` fires with `{ kind, reason, from, fromName?, to, toName?, toEffort?, source }`. `kind` is `'llm'` for the chat model or `'image'` for the image model, and `source` is `'request'` (the message named the model) or `'session'` (the chat's stored model). A `model_switched` value the SDK can't read is ignored, and the turn goes on.
+- **A `model_switched` `ChatEvent`.** `T2VSession` streams yield `{ type: 'model_switched', ...s }` before the turn's content, and `session.modelSwitched` holds the switch reported when the session was created (null when there was none).
+- **The replacement goes out from then on.** After a chat-model switch, later messages, `retryLastMessage()` and new chats send `to`, with `toEffort`, wherever they would have sent the retired id, including a model named in `sendMessage` or `chat` options on every call. An effort given for the retired model is dropped. This happens at send time: `T2VConfig` is never changed. It holds for the life of the client, and holds when the turn that brought the switch ends in an error.
+- **A notice in both chat panels.** `<Talk2ViewChat>`, the launcher and `<ChatPanel>` show one dismissible line, such as "Claude Haiku 4.5 is no longer available, so this chat switched to Gemini 3.8 Flash.". For a chat model they also store `to` and its effort as the end-user's pick, and show it selected in Settings. An effort the engine did not send for `to` is cleared.
+- `parseModelSwitched()`, `modelSwitchedNotice()`, `preferencesAfterModelSwitch()` and the `ModelSwitched` type are exported for apps that read the signal or build their own picker.
+
+Apps on 0.28.0 are switched by the engine all the same, but show no notice.
+
 ## [0.28.0] - 2026-11-21
 
 ### Added

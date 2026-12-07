@@ -38,14 +38,18 @@ import { afterAll, describe, expect, it } from 'vitest';
 // effort option and the refusal events), at 40.2 / 12.47 KB; `ui` and `chat`
 // measured again that day, with the effort control in Settings, at
 // 126.6 / 41.72 and 1206.4 / 376.29 KB (from 124.4 / 40.94 and 1201.1 / 374.53).
+// All three measured again on 2026-12-07 for 0.29.0, with the retired-model
+// fallback (the `modelSwitched` event, the replacement on every send path and
+// the notice in both panels), at 41.8 / 12.96, 127.2 / 41.80 and
+// 1209.1 / 377.08 KB.
 // These are the numbers the README and docs/chat.md quote; change them together.
 // Previously 11.14 / 40.25 / 372.38 KB gzip (2026-09-24, after the voice agent
 // landed behind a lazy facade), and before that 9.35 / 39.93 / 361.77
 // (2026-09-18, no splitting).
 const MEASURED = {
-  core: { raw: 40.2, gzip: 12.47 },
-  ui: { raw: 126.6, gzip: 41.72 },
-  chat: { raw: 1206.4, gzip: 376.29 },
+  core: { raw: 41.8, gzip: 12.96 },
+  ui: { raw: 127.2, gzip: 41.8 },
+  chat: { raw: 1209.1, gzip: 377.08 },
 };
 
 /**

@@ -94,7 +94,9 @@ spoken language. For a model that has one, it also shows a **Thinking level**
 choice (Low, Medium or High): how long the model thinks before it answers.
 Levels that need a paid plan are marked "(paid plan)". The choices are kept in
 this browser with the SDK's other preferences, and a model and level picked
-here go with every message after it.
+here go with every message after it. When the model picked has been retired,
+the engine answers with a default, Settings moves to that model, and a
+dismissible line under the header says so.
 
 ### `<Talk2ViewChatLauncher>`
 
@@ -487,10 +489,10 @@ Stated plainly, because it is large.
 
 | | gzip |
 |---|---|
-| `@talk2view/sdk` (the core client) | 12.5 KB |
-| `@talk2view/sdk/ui` (the previous chat panel) | 41.7 KB |
-| **`@talk2view/sdk/chat`** | **376.3 KB** |
-| A whole page containing the chat and React | ~437 KB |
+| `@talk2view/sdk` (the core client) | 13.0 KB |
+| `@talk2view/sdk/ui` (the previous chat panel) | 41.8 KB |
+| **`@talk2view/sdk/chat`** | **377.1 KB** |
+| A whole page containing the chat and React | ~438 KB |
 
 The first three exclude React and React DOM, which your app already has. The
 weight is `@assistant-ui/react`, `@base-ui/react` and the markdown stack, and
