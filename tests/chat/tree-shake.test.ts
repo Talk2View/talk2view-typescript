@@ -193,16 +193,16 @@ describe('what a consumer pays for the entry points they use', () => {
       expect(core.modules.has('dist/voice-elevenlabs.js')).toBe(false);
       expect(core.lazyModules.has('dist/voice-elevenlabs.js')).toBe(true);
 
-      // Raw fence: 41 KB against the 40.8 KB measured on 2026-12-07.
+      // Raw fence: 42 KB against the 41.8 KB measured on 2026-12-07.
       // Re-based that day from 40.5 KB (40.15 measured on 2026-11-14) for the
-      // retired-model signal (reading `model_switched`), on the same rule as
-      // the gzip fence below.
-      expect(core.rawKB).toBeLessThan(41);
-      // Fence, not a budget: 12.7 KB gzip against the 12.67 KB measured on
-      // 2026-12-07, which leaves 0.03 KB. Re-based that day from 12.5 KB
-      // (12.47 measured on 2026-11-14) for the retired-model signal: reading
-      // `model_switched` from the stream and the session. Re-based on
-      // 2026-11-14 from 12 KB
+      // retired-model fallback, on the same rule as the gzip fence below.
+      expect(core.rawKB).toBeLessThan(42);
+      // Fence, not a budget: 13 KB gzip against the 12.96 KB measured on
+      // 2026-12-07, which leaves 0.04 KB. Re-based that day from 12.5 KB
+      // (12.47 measured on 2026-11-14) for the retired-model fallback:
+      // reading `model_switched` from the stream and the session, the
+      // `modelSwitched` event, and sending the replacement in place of a
+      // retired model on every send path. Re-based on 2026-11-14 from 12 KB
       // (11.85 measured on 2026-10-22) for reasoning effort: the effort
       // option on every send path, the error body's refusal fields, the
       // `modelGated` / `reasoningEffortUnsupported` events, and Retry leaving
@@ -210,7 +210,7 @@ describe('what a consumer pays for the entry points they use', () => {
       // the fence then, with a date, rather than widening it by reflex. The `t2v.voice` facade (~1.6 KB gzip) is in
       // core; the voice controller and the voice libraries stay lazy chunks
       // (asserted above).
-      expect(core.gzipKB).toBeLessThan(12.7);
+      expect(core.gzipKB).toBeLessThan(13);
     },
     120_000,
   );

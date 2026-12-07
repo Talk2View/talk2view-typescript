@@ -608,6 +608,11 @@ export interface T2VEventMap {
   modelGated: [{ model: string | null; reasoningEffort: string | null }];
   /** The engine refused the reasoning effort for the model (400 `reasoning_effort_not_supported`). */
   reasoningEffortUnsupported: [{ model: string | null; reasoningEffort: string | null; supported: string[] }];
+  /**
+   * The model asked for was retired, and the engine used `to` instead (`model_switched`, on a
+   * turn's stream or a new session). Later turns, retries and new sessions send `to` in its place.
+   */
+  modelSwitched: [ModelSwitched];
 }
 
 // ── Theme ──

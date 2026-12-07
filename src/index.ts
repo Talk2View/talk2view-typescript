@@ -46,13 +46,13 @@ import { T2VClient } from './client.js';
 import { ATTACHMENT_TYPES_LABEL, isAllowedAttachmentType } from './constants.js';
 import { REASONING_EFFORT_RESET_MESSAGE, SESSION_EXPIRED_MESSAGE, T2VError } from './errors.js';
 import { TypedEventEmitter } from './event-emitter.js';
-import { turnChoice } from './model-choice.js';
+import { turnChoice, type ModelChoice } from './model-choice.js';
 import { getIsAnonymous, hasValidTokens } from './storage.js';
 import { T2VSession, buildUserContent } from './sessions.js';
 import { T2VSkills } from './skills.js';
 import { T2VTools, stripNullArgs } from './tools.js';
 import { T2VVoice } from './voice-facade.js';
-import type { AgentStatus, Attachment, AudioModelsResponse, ChatEvent, ChatMessage, ConversationSnapshot, CreateSessionResponse, DisplayMessage, HumanDecision, PartnerConfig, PendingApproval, Model, ModelsResponse, ReasoningEffort, T2VConfig, T2VEventMap, TranscriptionResponse } from './types.js';
+import type { AgentStatus, Attachment, AudioModelsResponse, ChatEvent, ChatMessage, ConversationSnapshot, CreateSessionResponse, DisplayMessage, HumanDecision, PartnerConfig, PendingApproval, Model, ModelsResponse, ModelSwitched, ReasoningEffort, T2VConfig, T2VEventMap, TranscriptionResponse } from './types.js';
 
 /**
  * Refusals from POST /v1/auth/anonymous that only signing in — or Talk2View
@@ -167,6 +167,14 @@ export class Talk2View {
   private _retryWithoutEffort: { model: string | null } | null = null;
   /** True while that Retry runs: a session it creates leaves the configured effort out too. */
   private _createSessionWithoutEffort = false;
+  /**
+   * Retired chat models, keyed by the retired id: the model and effort the
+   * engine switched each to (`model_switched`). Sent in place of the retired
+   * id from then on, so the engine does not switch and notify on every turn.
+   * Kept for the life of the client, across conversations: a retired model
+   * stays retired. The caller's config is never changed.
+   */
+  private _retired = new Map<string, { model: string; reasoningEffort?: ReasoningEffort }>();
   private _messageCounter = 0;
   /**
    * Bumped whenever the conversation on screen is replaced — a switch to
@@ -278,17 +286,21 @@ export class Talk2View {
    * Create a new chat session.
    */
   async createSession(): Promise<T2VSession> {
-    const reasoningEffort = this._createSessionWithoutEffort ? undefined : this.config.reasoningEffort;
+    const choice = this.replaceRetired({
+      model: this.config.model,
+      reasoningEffort: this._createSessionWithoutEffort ? undefined : this.config.reasoningEffort,
+    });
     const response = await this.client.request<CreateSessionResponse>('/v1/sessions', {
       method: 'POST',
       body: JSON.stringify({
-        model: this.config.model,
-        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+        model: choice.model,
+        ...(choice.reasoningEffort ? { reasoning_effort: choice.reasoningEffort } : {}),
       }),
     });
 
     const session = new T2VSession(response, this.client, this.tools, this.config);
     this.currentSession = session;
+    if (session.modelSwitched) this.applyModelSwitch(session.modelSwitched);
 
     // Re-register tools on the new session (tools are session-scoped on the server).
     // Failure is non-fatal — the session is still usable; the provider-level effect
@@ -460,7 +472,28 @@ export class Talk2View {
       await this.createSession();
     }
 
-    yield* this.sendWithSessionRecovery(this.currentSession!, message, options);
+    // A retired model (the turn's or the config's) goes out as its replacement,
+    // with the replacement's effort; with none retired the options go as given.
+    const choice = turnChoice(options, this.config);
+    const replaced = this.replaceRetired(choice);
+    const turn = replaced === choice ? options : { ...options, model: replaced.model, reasoningEffort: replaced.reasoningEffort };
+    yield* this.observeSwitches(this.sendWithSessionRecovery(this.currentSession!, message, turn));
+  }
+
+  /**
+   * Pass a turn's events through, storing each `model_switched` (and emitting
+   * `modelSwitched`) before it is yielded. Stored whatever happens to the turn
+   * after it, an error, a stop or another conversation on screen: the engine
+   * counts the signal as delivered once the chunk is read.
+   */
+  private async *observeSwitches(events: AsyncGenerator<ChatEvent>): AsyncGenerator<ChatEvent> {
+    for await (const event of events) {
+      if (event.type === 'model_switched') {
+        const { type: _type, ...switched } = event;
+        this.applyModelSwitch(switched);
+      }
+      yield event;
+    }
   }
 
   /**
@@ -681,7 +714,7 @@ export class Talk2View {
     }
     const session = this.currentSession;
     try {
-      yield* session.respondToApproval(approval, decision, signal);
+      yield* this.observeSwitches(session.respondToApproval(approval, decision, signal));
     } catch (err) {
       if (!isSessionGone(err)) throw err;
       // The engine lost the chat session between the approval and the resume.
@@ -1043,6 +1076,9 @@ export class Talk2View {
           case 'done':
             this.setThreadId(event.threadId);
             break;
+          case 'model_switched':
+            // Already stored and emitted as it left chat() (observeSwitches).
+            break;
           case 'error':
             // Anonymous demo budget exhaustion arrives as an SSE error chunk
             // tagged budget_exceeded — gate the signup prompt rather than
@@ -1104,6 +1140,40 @@ export class Talk2View {
   private dropRefusedEffort(model: string | null): void {
     this._lastUserReasoningEffort = undefined;
     this._retryWithoutEffort = { model };
+  }
+
+  /**
+   * Store a switch the engine reported and tell listeners. For a chat model,
+   * later sends replace `from` with `to` and its effort, and Retry resends the
+   * replacement when the last turn named `from`.
+   */
+  private applyModelSwitch(s: ModelSwitched): void {
+    if (s.kind === 'llm') {
+      // The engine has just run `to`, so it is not retired, whatever was stored.
+      this._retired.delete(s.to);
+      this._retired.set(s.from, s.toEffort ? { model: s.to, reasoningEffort: s.toEffort } : { model: s.to });
+      if (this._lastUserModel === s.from) {
+        this._lastUserModel = s.to;
+        this._lastUserReasoningEffort = s.toEffort;
+      }
+    }
+    this.emitter.emit('modelSwitched', s);
+  }
+
+  /**
+   * The choice to send in place of `choice`: when its model was retired, the
+   * replacement's model and effort, dropping the effort given for the retired
+   * model. Otherwise `choice` itself.
+   */
+  private replaceRetired(choice: ModelChoice): ModelChoice {
+    let current = choice;
+    // Follow a chain of switches (A to B, later B to C); bounded, so a cycle cannot hang.
+    for (let i = 0; i < this._retired.size; i++) {
+      const next = current.model ? this._retired.get(current.model) : undefined;
+      if (!next) break;
+      current = next;
+    }
+    return current;
   }
 
   /**
@@ -1202,7 +1272,9 @@ export class Talk2View {
     this.emitter.emit('messagesChange', this._messages);
     this._lastUserMessage = content;
     this._lastUserAttachments = attachments ?? null;
-    this.setTurnChoice(options?.model, options?.reasoningEffort);
+    // A retired model is remembered, and sent, as its replacement.
+    const asked = this.replaceRetired({ model: options?.model, reasoningEffort: options?.reasoningEffort });
+    this.setTurnChoice(asked.model, asked.reasoningEffort);
     this.setLoading(true);
     this.setError(null);
 
@@ -1216,7 +1288,7 @@ export class Talk2View {
     this.debug('history →', JSON.stringify(this._conversationHistory.map((m) => ({ role: m.role, content: previewContent(m.content) }))));
 
     const systemPrompt = options?.systemPrompt;
-    const { model, reasoningEffort } = turnChoice(options, this.config);
+    const { model, reasoningEffort } = this.replaceRetired(turnChoice(asked, this.config));
     this._streamAbort = new AbortController();
     this._stopped = false;
     const stream = this.chat(content, { systemPrompt, model, reasoningEffort, history: historySnapshot, signal: this._streamAbort.signal, attachments });
@@ -1266,12 +1338,14 @@ export class Talk2View {
     while (this._conversationHistory.length > 0 && this._conversationHistory[this._conversationHistory.length - 1]!.role === 'assistant') this._conversationHistory.pop();
     while (this._conversationHistory.length > 0 && this._conversationHistory[this._conversationHistory.length - 1]!.role === 'user') this._conversationHistory.pop();
     this.setError(null);
-    const reasoningEffort = this._lastUserReasoningEffort;
+    const lastEffort = this._lastUserReasoningEffort;
     // After a refused effort, name the model so the configured effort is not
     // paired with it again (a turn that names a model takes no config effort).
     // The host's config is left as it is; later turns use it as before.
     const refused = this._retryWithoutEffort;
-    const model = this._lastUserModel || (refused ? this.config.model || refused.model || undefined : undefined);
+    const lastModel = this._lastUserModel || (refused ? this.config.model || refused.model || undefined : undefined);
+    // A model retired since the turn was sent goes as its replacement.
+    const { model, reasoningEffort } = this.replaceRetired({ model: lastModel, reasoningEffort: lastEffort });
     // The refusal may have come from creating the session (POST /v1/sessions
     // sends the configured effort), and a lost session is replaced mid-turn:
     // any session this retry creates leaves the refused effort out as well.
