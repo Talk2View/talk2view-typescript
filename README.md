@@ -302,7 +302,7 @@ The root provider for the UI components. It creates the client, registers your t
   tools={myTools}                    // Optional — ClientTool[] (with execute) or schemas
   systemPrompt="You are..."          // Optional — sent with every message
   baseUrl="https://engine.talk2view.com"  // Optional, this is the default
-  model="gpt-4.1-mini"               // Optional, falls back to your partner default
+  model="gemini-3.8-flash"           // Optional, falls back to your partner default
   theme={{ accent: '#26C8B8' }}      // Optional
   debug={false}                      // Optional — log to the browser console
 >
@@ -357,7 +357,7 @@ The headless provider. Use it when you are building your own UI on the hooks bel
 <T2VProvider
   partnerKey="pk_live_..."   // Required
   baseUrl="https://engine.talk2view.com"  // Optional, this is the default
-  model="gpt-4.1-mini"      // Optional, uses your partner default
+  model="gemini-3.8-flash"  // Optional, uses your partner default
 >
   {children}
 </T2VProvider>
@@ -540,7 +540,7 @@ Main entry point. Use this directly for vanilla JS or non-React frameworks.
 const t2v = new Talk2View({
   partnerKey: 'pk_live_...',          // Required
   baseUrl: 'https://engine.talk2view.com', // Optional, this is the default
-  model: 'gpt-4.1-mini',             // Optional
+  model: 'gemini-3.8-flash',         // Optional
 });
 ```
 
@@ -700,7 +700,7 @@ Pass `reasoningEffort` (`'low'`, `'medium'` or `'high'`) in `T2VConfig`, in `sen
 
 An effort set in `T2VConfig.reasoningEffort` is sent with every new chat, and with every message that names no model of its own. A retry after a refusal leaves it out once, but the SDK never changes your config: on `modelGated` or `reasoningEffortUnsupported`, change or clear `reasoningEffort` yourself, or the next chat is refused again.
 
-`t2v.on('modelSwitched', (s) => ...)` fires when the model a message or a new chat asked for has been retired and the engine answered with a default instead (the engine's `model_switched` signal). `s.from` is the retired id and `s.to` the model used, with `s.toEffort`, `s.fromName` and `s.toName` when the engine has them; `s.kind` is `'llm'` for the chat model or `'image'` for the image model. For a chat model the SDK then sends `to`, with its effort, wherever it would have sent the retired id: later messages, `retryLastMessage()`, and new chats started from `T2VConfig.model`. It does this at send time and never changes your `T2VConfig`; set `model` there yourself to stop naming the retired one. `<Talk2ViewChat>`, the launcher and `<ChatPanel>` show a one-line notice, worded by `modelSwitchedNotice(s)`, and for a chat model store `to` and its effort as the end-user's pick. If you drive a `T2VSession` yourself, nothing is substituted for you: read the `model_switched` `ChatEvent` and `session.modelSwitched`, and send `to` from then on.
+`t2v.on('modelSwitched', (s) => ...)` fires when the model a message or a new chat asked for has been retired and the engine answered with a default instead (the engine's `model_switched` signal). `s.from` is the retired id and `s.to` the model used, with `s.toEffort`, `s.fromName` and `s.toName` when the engine has them; `s.kind` is `'llm'` for the chat model or `'image'` for the image model. For a chat model the SDK then sends `to`, with its effort, wherever it would have sent the retired id: later messages, `retryLastMessage()`, a session recovered mid-turn, and new chats started from `T2VConfig.model`. It does this at send time, for the end-user signed in at the time, and never changes your `T2VConfig`; set `model` there yourself to stop naming the retired one. A new chat always names `T2VConfig.model`, so a retired one there is reported again on each page load, and for each end-user who signs in, whatever model the end-user picked. `<Talk2ViewChat>`, the launcher and `<ChatPanel>` act on a chat-model switch only when the retired model is the one they send: the end-user's stored pick, or, with none stored, the configured model. They then store `to` and its effort as the pick and show a notice of up to two lines, worded by `modelSwitchedNotice(s)`; a switch of another model leaves the pick alone and shows nothing. `preferencesAfterModelSwitch(s, { model })` makes that decision for a picker of your own. Image switches always show the notice. If you drive a `T2VSession` yourself, nothing is substituted for you: read the `model_switched` `ChatEvent` and `session.modelSwitched`, and send `to` from then on.
 
 Old ids ending in `-thinking` or `-thinking-high` keep working as `model` values.
 
@@ -735,7 +735,7 @@ Send a raw completions request (non-streaming):
 ```typescript
 const response = await t2v.completions({
   messages: [{ role: 'user', content: 'Hello' }],
-  model: 'gpt-4.1-mini',
+  model: 'gemini-3.8-flash',
 });
 ```
 
