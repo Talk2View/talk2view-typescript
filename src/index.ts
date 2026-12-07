@@ -1435,6 +1435,7 @@ export {
   resolveModelChoice,
   modelPickerState,
   preferencesAfterEffortRefusal,
+  preferencesAfterModelSwitch,
 } from './model-choice.js';
 export { parseModelSwitched, modelSwitchedNotice } from './model-switched.js';
 export type { ModelChoice, ModelPickerState } from './model-choice.js';

@@ -58,7 +58,7 @@ export function ChatPanel({
   groupAssistantMessages,
 }: ChatPanelProps) {
   const { isAuthenticated, isAnonymous, demoLimitReached, anonymousUnavailable, t2v } = useTalk2View();
-  const { messages, clearMessages, error, clearError, pendingApproval } = useChat();
+  const { messages, clearMessages, error, clearError, pendingApproval, modelNotice, dismissModelNotice } = useChat();
   const { preferences } = useUserPreferences();
   const { config: partnerConfig } = usePartnerConfig();
   const [view, setView] = useState<'chat' | 'settings' | 'login'>('chat');
@@ -133,6 +133,33 @@ export function ChatPanel({
         )}
       {inChat && view === 'chat' && describeToolActivity && (
         <AgentStatusRow describeToolActivity={describeToolActivity} />
+      )}
+      {inChat && view === 'chat' && modelNotice && (
+        <div
+          role="status"
+          title={modelNotice}
+          style={{
+            display: 'flex', alignItems: 'flex-start', gap: '8px',
+            margin: '0 12px 8px', padding: '8px 12px',
+            border: '1px solid var(--t2v-border)',
+            borderRadius: 'var(--t2v-radius-sm)',
+            fontSize: '12px',
+            color: 'var(--t2v-muted)',
+            fontFamily: 'var(--t2v-font)',
+          }}
+        >
+          <span style={{ flex: 1, lineHeight: 1.4 }}>{modelNotice}</span>
+          <button
+            onClick={dismissModelNotice}
+            aria-label="Dismiss"
+            style={{
+              background: 'transparent', border: 'none', cursor: 'pointer',
+              padding: 0, color: 'var(--t2v-muted)', display: 'flex',
+            }}
+          >
+            <X size={14} />
+          </button>
+        </div>
       )}
       {inChat && view === 'chat' && error && (
         <div

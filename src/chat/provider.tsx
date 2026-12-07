@@ -22,7 +22,7 @@ import { Talk2View } from '../index.js';
 import type { ClientTool, ClientToolSchema, PartnerConfig, T2VConfig } from '../types.js';
 import { useTalk2ViewRuntimeForClient } from '../assistant-ui/index.js';
 import { useUserPreferences } from '../react/useUserPreferences.js';
-import { preferencesAfterEffortRefusal } from '../model-choice.js';
+import { preferencesAfterEffortRefusal, preferencesAfterModelSwitch } from '../model-choice.js';
 import { assertOneAssistantUi } from './lib/guard.js';
 import { useGuestLimits, type GuestLimits } from './auth-gate.js';
 import { PortalHostContext, useCreatePortalHost } from './lib/portal-host.js';
@@ -325,9 +325,17 @@ export function ChatProvider({ children, ...props }: ChatProviderProps): ReactNo
       if (refusal.reasoningEffort !== null) apply(refusal);
     });
     const offUnsupported = client.on('reasoningEffortUnsupported', apply);
+    // A retired model was replaced: store the replacement and its effort, so
+    // Settings shows it and the next message sends it. The notice under the
+    // header (ModelSwitchedNotice) listens for itself.
+    const offSwitched = client.on('modelSwitched', (switched) => {
+      const next = preferencesAfterModelSwitch(switched);
+      if (next) updatePreferences(next);
+    });
     return () => {
       offGated();
       offUnsupported();
+      offSwitched();
     };
   }, [client, updatePreferences]);
 

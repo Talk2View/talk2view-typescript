@@ -117,3 +117,32 @@ describe('ChatPanel model footer', () => {
     expect(screen.getByText('gpt-5.5')).toBeTruthy();
   });
 });
+
+describe('ChatPanel model notice', () => {
+  const NOTICE = 'Google: Gemini 4 Argon is no longer available, so this chat switched to gemini-4-hydrogen-private.';
+
+  it('shows the model notice as a status line, apart from the error banner', () => {
+    chatState.modelNotice = NOTICE;
+    chatState.dismissModelNotice = vi.fn();
+    chatState.error = 'Something went wrong';
+    render(React.createElement(ChatPanel, {}));
+    const notice = screen.getByRole('status');
+    expect(notice.textContent).toBe(NOTICE);
+    expect(notice.getAttribute('title')).toBe(NOTICE);
+    // Directly above the error banner.
+    expect(notice.nextElementSibling).toBe(screen.getByRole('alert'));
+  });
+
+  it('dismisses the model notice', () => {
+    chatState.modelNotice = NOTICE;
+    chatState.dismissModelNotice = vi.fn();
+    render(React.createElement(ChatPanel, {}));
+    screen.getByRole('button', { name: 'Dismiss' }).click();
+    expect(chatState.dismissModelNotice).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows no notice when there is none', () => {
+    render(React.createElement(ChatPanel, {}));
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+});

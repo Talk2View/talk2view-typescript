@@ -56,6 +56,9 @@ import { setUserPreferences } from '../../src/storage';
 import { ChatProvider } from '../../src/chat/provider';
 import { ASSISTANT_UI_KEY } from '../../src/chat/lib/guard';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../src/chat/ui/tooltip';
+import { modelSwitchedNotice } from '../../src/model-switched';
+import { getUserPreferences } from '../../src/storage';
+import type { ModelSwitched } from '../../src/types';
 
 // ── jsdom lacks the layout APIs the primitives observe ──────────────────────
 beforeAll(() => {
@@ -344,6 +347,65 @@ describe('<Talk2ViewChat>', () => {
     render(<Talk2ViewChat partnerKey="pk_test_x" features={{ dictation: false }} />);
     await screen.findByRole('heading', { name: /how can i help/i });
     expect(screen.queryByRole('button', { name: /start voice input/i })).toBeNull();
+  });
+});
+
+describe('<Talk2ViewChat> when a model is retired', () => {
+  type Emitting = { emitter: { emit: (name: string, payload: unknown) => void } };
+  const SWITCH: ModelSwitched = {
+    kind: 'llm', reason: 'retired', from: 'gemini-4-argon', fromName: 'Google: Gemini 4 Argon',
+    to: 'gemini-4-hydrogen-private', toName: 'Google: Gemini 4 Hydrogen (private)', toEffort: 'low', source: 'request',
+  };
+  const NOTICE = modelSwitchedNotice(SWITCH);
+  const emit = (t2v: Talk2View, s: ModelSwitched) =>
+    act(() => {
+      (t2v as unknown as Emitting).emitter.emit('modelSwitched', s);
+    });
+  const noticeEl = () => screen.queryByText(NOTICE)?.closest('[role="status"]') ?? null;
+
+  it('shows the model notice under the header', async () => {
+    const t2v = client();
+    const { container } = render(<Talk2ViewChat client={t2v} />);
+    await screen.findByRole('button', { name: 'Settings' });
+    emit(t2v, SWITCH);
+    await waitFor(() => expect(noticeEl()).not.toBeNull());
+    const notice = noticeEl()!;
+    expect(notice.textContent).toBe(NOTICE);
+    // One line: the full text is in the title when it is cut short.
+    expect(notice.querySelector('[title]')?.getAttribute('title')).toBe(NOTICE);
+    expect(notice.previousElementSibling).toBe(container.querySelector('.t2v-chat-header'));
+    expect(JSON.parse(getUserPreferences() ?? '{}')).toEqual({ model: 'gemini-4-hydrogen-private', reasoningEffort: 'low' });
+  });
+
+  it('dismisses the model notice', async () => {
+    const t2v = client();
+    render(<Talk2ViewChat client={t2v} />);
+    await screen.findByRole('button', { name: 'Settings' });
+    emit(t2v, SWITCH);
+    await waitFor(() => expect(noticeEl()).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(noticeEl()).toBeNull();
+    // A new switch shows its own notice.
+    emit(t2v, { ...SWITCH, kind: 'image', from: 'gemini-3.1-flash-image', fromName: undefined, to: 'gemini-3-pro-image', toName: undefined, toEffort: undefined });
+    expect(await screen.findByText('gemini-3.1-flash-image is no longer available, so new images use gemini-3-pro-image.')).toBeTruthy();
+  });
+
+  it('the settings view shows the new model selected', async () => {
+    const t2v = client();
+    const model = { object: 'model', created: 0, owned_by: 'gemini', reasoning_efforts: ['low', 'medium'], default_reasoning_effort: 'medium' };
+    vi.spyOn(t2v, 'listModels').mockResolvedValue({
+      object: 'list',
+      data: [{ ...model, id: 'gemini-4-argon' }, { ...model, id: 'gemini-4-hydrogen-private' }],
+    });
+    render(<Talk2ViewChat client={t2v} />);
+    const settings = await screen.findByRole('button', { name: 'Settings' });
+    emit(t2v, SWITCH);
+    await act(async () => {
+      fireEvent.click(settings);
+    });
+    const select = () => screen.getByLabelText('AI model') as HTMLSelectElement;
+    await waitFor(() => expect(select().value).toBe('gemini-4-hydrogen-private'));
+    expect((screen.getByLabelText('Thinking level') as HTMLSelectElement).value).toBe('low');
   });
 });
 
