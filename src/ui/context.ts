@@ -27,6 +27,10 @@ export interface ChatContextValue {
   stop: () => void;
   clearMessages: () => void;
   clearError: () => void;
+  /** The one-line notice for a retired model the engine replaced; null when none is showing. */
+  modelNotice?: string | null;
+  /** Hide the model notice until the next switch. */
+  dismissModelNotice?: () => void;
 }
 
 export const Talk2ViewContext = createContext<Talk2ViewContextValue | null>(null);

@@ -22,7 +22,8 @@ import { Talk2View } from '../index.js';
 import type { ClientTool, ClientToolSchema, PartnerConfig, T2VConfig } from '../types.js';
 import { useTalk2ViewRuntimeForClient } from '../assistant-ui/index.js';
 import { useUserPreferences } from '../react/useUserPreferences.js';
-import { preferencesAfterEffortRefusal } from '../model-choice.js';
+import { preferencesAfterEffortRefusal, preferencesAfterModelSwitch } from '../model-choice.js';
+import { modelSwitchedNotice } from '../model-switched.js';
 import { assertOneAssistantUi } from './lib/guard.js';
 import { useGuestLimits, type GuestLimits } from './auth-gate.js';
 import { PortalHostContext, useCreatePortalHost } from './lib/portal-host.js';
@@ -164,6 +165,13 @@ export interface Talk2ViewChatContextValue {
   dark: boolean;
   /** Always the latest render's values; stable identity. */
   behaviour: { readonly current: Talk2ViewChatBehaviour };
+  /**
+   * The line saying a retired model was replaced; null when none is showing.
+   * Held here, not in the shell, so it survives the launcher closing.
+   */
+  modelNotice: string | null;
+  /** Hide the model notice until the next switch. */
+  dismissModelNotice: () => void;
 }
 
 /** `dark` as a whole word, so `darkroom-theme` is not dark mode. */
@@ -316,6 +324,8 @@ export function ChatProvider({ children, ...props }: ChatProviderProps): ReactNo
   // preference change does not re-subscribe.
   const currentPreferences = useRef(preferences);
   currentPreferences.current = preferences;
+  const [modelNotice, setModelNotice] = useState<string | null>(null);
+  const dismissModelNotice = useMemo(() => () => setModelNotice(null), []);
   useEffect(() => {
     const apply = (refusal: { model: string | null; reasoningEffort: string | null }) => {
       const next = preferencesAfterEffortRefusal(currentPreferences.current, refusal);
@@ -325,9 +335,23 @@ export function ChatProvider({ children, ...props }: ChatProviderProps): ReactNo
       if (refusal.reasoningEffort !== null) apply(refusal);
     });
     const offUnsupported = client.on('reasoningEffortUnsupported', apply);
+    // A retired model was replaced. When it is the one this chat sends (the
+    // stored pick, else the configured model), store the replacement and its
+    // effort, so Settings shows it and the next message sends it, and say so.
+    // A switch of another model (the host's configured one, reported when a
+    // session is created) leaves the pick alone and says nothing. Image
+    // switches are always told.
+    const offSwitched = client.on('modelSwitched', (switched) => {
+      const next = preferencesAfterModelSwitch(switched, {
+        model: currentPreferences.current.model || client.config.model,
+      });
+      if (next) updatePreferences(next);
+      if (next || switched.kind === 'image') setModelNotice(modelSwitchedNotice(switched));
+    });
     return () => {
       offGated();
       offUnsupported();
+      offSwitched();
     };
   }, [client, updatePreferences]);
 
@@ -412,8 +436,10 @@ export function ChatProvider({ children, ...props }: ChatProviderProps): ReactNo
       dictation,
       dark,
       behaviour,
+      modelNotice,
+      dismissModelNotice,
     }),
-    [client, partnerConfig, configSettled, features, welcome, portalHost, limits, skills, dictation, dark],
+    [client, partnerConfig, configSettled, features, welcome, portalHost, limits, skills, dictation, dark, modelNotice, dismissModelNotice],
   );
 
   return (

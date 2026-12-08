@@ -32,6 +32,7 @@ import { TooltipIconButton } from './vendor/tooltip-icon-button.js';
 import { cn } from './lib/cn.js';
 import { ChatProvider, useChatContext, type Talk2ViewChatProps } from './provider.js';
 import { Welcome } from './welcome.js';
+import { ModelSwitchedNotice } from './model-switched-notice.js';
 import { ComposerDictation } from './composer-extras.js';
 import { ToolFallback, ToolGroup } from './tool-fallback.js';
 import { useAuthGate } from './auth-gate.js';
@@ -143,6 +144,7 @@ export const ChatShell: FC<ChatShellProps> = ({ footer, headerEnd, view: given, 
         end={headerEnd}
         signedIn={gate.account.status === 'signed-in'}
       />
+      <ModelSwitchedNotice />
       <div className="t2v-chat-body aui-modal-body relative min-h-0 flex-1">
         <div
           // An inline ref runs again on every render, which is what keeps this in

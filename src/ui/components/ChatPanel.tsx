@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import type { DisplayMessage } from '../../types.js';
 import { useTalk2View, useChat } from '../context.js';
@@ -58,10 +58,11 @@ export function ChatPanel({
   groupAssistantMessages,
 }: ChatPanelProps) {
   const { isAuthenticated, isAnonymous, demoLimitReached, anonymousUnavailable, t2v } = useTalk2View();
-  const { messages, clearMessages, error, clearError, pendingApproval } = useChat();
+  const { messages, clearMessages, error, clearError, pendingApproval, modelNotice, dismissModelNotice } = useChat();
   const { preferences } = useUserPreferences();
   const { config: partnerConfig } = usePartnerConfig();
   const [view, setView] = useState<'chat' | 'settings' | 'login'>('chat');
+  const panel = useRef<HTMLDivElement>(null);
   const fontSize = FONT_SCALE[preferences.fontSize ?? 'medium'] ?? 0.875;
   // Show the model id verbatim (no `openrouter/` stripping) so direct-API models
   // like `anthropic/...` stay unambiguous next to `openrouter/anthropic/...`,
@@ -87,7 +88,7 @@ export function ChatPanel({
   }, [isAuthenticated, isAnonymous, view]);
 
   return (
-    <div style={{
+    <div ref={panel} style={{
       display: 'flex', flexDirection: 'column', height: '100%',
       background: 'var(--t2v-bg)', fontSize: `${fontSize}rem`, fontFamily: 'var(--t2v-font)',
     }}>
@@ -134,6 +135,48 @@ export function ChatPanel({
       {inChat && view === 'chat' && describeToolActivity && (
         <AgentStatusRow describeToolActivity={describeToolActivity} />
       )}
+      {/* Mounted while empty, so a screen reader announces the text when it
+          arrives; `role="status"` only while it has something to say. */}
+      <div
+        aria-live="polite"
+        aria-atomic="true"
+        role={inChat && view === 'chat' && modelNotice ? 'status' : undefined}
+        style={inChat && view === 'chat' && modelNotice ? {
+          display: 'flex', alignItems: 'flex-start', gap: '8px',
+          margin: '0 12px 8px', padding: '8px 12px',
+          border: '1px solid var(--t2v-border)',
+          borderRadius: 'var(--t2v-radius-sm)',
+          fontSize: '12px',
+          color: 'var(--t2v-muted)',
+          fontFamily: 'var(--t2v-font)',
+        } : undefined}
+      >
+        {inChat && view === 'chat' && modelNotice ? (
+          <>
+            <span title={modelNotice} style={{ flex: 1, lineHeight: 1.4 }}>{modelNotice}</span>
+            <button
+              onClick={() => {
+                dismissModelNotice?.();
+                // Focus would otherwise fall to the page: back to the composer,
+                // else to the panel itself.
+                const composer = panel.current?.querySelector('textarea');
+                if (composer) composer.focus();
+                else if (panel.current) {
+                  panel.current.tabIndex = -1;
+                  panel.current.focus();
+                }
+              }}
+              aria-label="Dismiss"
+              style={{
+                background: 'transparent', border: 'none', cursor: 'pointer',
+                padding: 0, color: 'var(--t2v-muted)', display: 'flex',
+              }}
+            >
+              <X size={14} />
+            </button>
+          </>
+        ) : null}
+      </div>
       {inChat && view === 'chat' && error && (
         <div
           role="alert"

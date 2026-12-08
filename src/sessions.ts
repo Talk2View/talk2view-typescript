@@ -4,6 +4,7 @@
 
 import type { T2VClient } from './client.js';
 import { turnChoice } from './model-choice.js';
+import { parseModelSwitched } from './model-switched.js';
 import type { T2VTools } from './tools.js';
 import type {
   Attachment,
@@ -12,6 +13,7 @@ import type {
   CreateSessionResponse,
   HumanDecision,
   MessageContentPart,
+  ModelSwitched,
   PendingApproval,
   ReasoningEffort,
   T2VConfig,
@@ -66,6 +68,8 @@ export class T2VSession {
   readonly model: string;
   /** The session's reasoning effort as the engine reported it; null when absent. */
   readonly reasoningEffort: string | null;
+  /** Set when the model asked for at creation was retired; `model` is then the replacement. Null otherwise. */
+  readonly modelSwitched: ModelSwitched | null;
 
   constructor(
     data: CreateSessionResponse,
@@ -77,6 +81,7 @@ export class T2VSession {
     this.threadId = data.thread_id;
     this.model = data.model;
     this.reasoningEffort = data.reasoning_effort ?? null;
+    this.modelSwitched = parseModelSwitched(data.model_switched);
   }
 
   /**
@@ -200,6 +205,11 @@ export class T2VSession {
     for await (const chunk of this.client.streamRequest(endpoint, body, signal)) {
       // Debug: log raw chunks to see what the server actually sends
       if (this.config?.debug) console.log('[T2V] raw chunk', JSON.stringify(chunk).slice(0, 500));
+
+      // A retired model was replaced (non-terminal). One the SDK can't read
+      // is ignored, and the chunk is handled as if the key were absent.
+      const switched = chunk.model_switched !== undefined ? parseModelSwitched(chunk.model_switched) : null;
+      if (switched) yield { type: 'model_switched', ...switched };
 
       // Agent status update (non-terminal — stream continues)
       if (chunk.status) {

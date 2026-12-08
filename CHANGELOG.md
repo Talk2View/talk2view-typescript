@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-07
+
+### Added
+
+- **`modelSwitched` event.** When the model a message or a new chat asks for has been retired, the engine answers with a default and says so; `t2v.on('modelSwitched', (s) => ...)` fires with `{ kind, reason, from, fromName?, to, toName?, toEffort?, source }`. `kind` is `'llm'` for the chat model or `'image'` for the image model, and `source` is `'request'` (the message named the model) or `'session'` (the chat's stored model). A `model_switched` value the SDK can't read is ignored, and the turn goes on.
+- **A `model_switched` `ChatEvent`.** `T2VSession` streams, and `t2v.chat()`, yield `{ type: 'model_switched', ...s }` before the turn's content, and `session.modelSwitched` holds the switch reported when the session was created (null when there was none). The `ChatEvent` union has grown: an exhaustive `switch` over `event.type` needs a `model_switched` case to compile.
+- **The replacement goes out from then on.** After a chat-model switch, later messages, `retryLastMessage()` and new chats send `to`, with `toEffort`, wherever they would have sent the retired id, including a model named in `sendMessage` or `chat` options on every call. An effort given for the retired model is dropped. This happens at send time: `T2VConfig` is never changed. It holds when the turn that brought the switch ends in an error, and on a session recovered mid-turn. It holds for the life of the client until a different end-user signs in, whose own switches start afresh. A retry after a refused effort sends the replacement model without the effort.
+- **A notice in both chat panels.** When the retired chat model is the one the panel sends (the end-user's stored pick, or, with none stored, the configured model), `<Talk2ViewChat>`, the launcher and `<ChatPanel>` store `to` and its effort as the end-user's pick, show it selected in Settings, and show a dismissible notice of up to two lines, such as "Claude Haiku 4.5 is no longer available, so this chat switched to Gemini 3.8 Flash." An effort the engine did not send for `to` is cleared. A switch of another model, such as a retired `model` in the host's config reported when a new chat starts while the end-user has picked their own, leaves the pick alone and shows no notice. Image switches always show it. The launcher keeps a notice that arrives while it is closed.
+- `parseModelSwitched()`, `modelSwitchedNotice()`, `preferencesAfterModelSwitch(s, { model })` and the `ModelSwitched` and `ModelSwitchedWire` types are exported for apps that read the signal or build their own picker.
+
+### Changed
+
+- The README's examples name `gemini-3.8-flash`, a listed model, in place of the retired `gpt-4.1-mini`.
+
+Apps on 0.28.0 are switched by the engine all the same, but show no notice.
+
 ## [0.28.0] - 2026-11-21
 
 ### Added

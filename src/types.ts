@@ -86,6 +86,47 @@ export interface CreateSessionResponse {
   model: string;
   /** The session's reasoning effort; absent or null when the model has no effort control. */
   reasoning_effort?: string | null;
+  /** Set when the model asked for was retired and the session runs on a default instead; `model` is then `to`. */
+  model_switched?: ModelSwitchedWire;
+}
+
+// ── Retired-model fallback ──
+
+/**
+ * The engine's `model_switched` object as it arrives: on its own stream chunk
+ * before the turn's content, or beside `model` in the `POST /v1/sessions`
+ * response. Absent fields are omitted, never null.
+ */
+export interface ModelSwitchedWire {
+  kind: string;
+  reason: string;
+  from: string;
+  from_name?: string;
+  to: string;
+  to_name?: string;
+  to_effort?: string;
+  source: string;
+}
+
+/**
+ * The model the end-user picked was retired, and the engine ran the turn on a
+ * default instead. Read with {@link parseModelSwitched}.
+ */
+export interface ModelSwitched {
+  /** `'llm'` for the chat model, `'image'` for the image model. */
+  kind: 'llm' | 'image';
+  reason: 'retired' | (string & {});
+  /** The retired model id. */
+  from: string;
+  /** The retired model's last known display name. */
+  fromName?: string;
+  /** The model the engine used instead. */
+  to: string;
+  toName?: string;
+  /** The effort sent with `to`; absent when the model declares none. */
+  toEffort?: ReasoningEffort;
+  /** Whose pick was retired: the turn's own (`'request'`) or the session's stored one (`'session'`). */
+  source: 'request' | 'session' | (string & {});
 }
 
 // ── Attachments ──
@@ -242,6 +283,8 @@ export interface ChatCompletionChunk {
   tool_event?: ToolEvent;
   todos?: string;
   error?: ChunkError;
+  /** A retired model was replaced; sent on its own chunk before the turn's content. */
+  model_switched?: ModelSwitchedWire;
 }
 
 // ── Chat Events (public API) ──
@@ -268,7 +311,9 @@ export type ChatEvent =
       /** The engine's id for the failed turn. Quote it when you contact support. */
       requestId?: string;
     }
-  | { type: 'status'; status: string; message: string };
+  | { type: 'status'; status: string; message: string }
+  /** The turn's model was retired and the engine used `to` instead. Comes before the turn's content. */
+  | ({ type: 'model_switched' } & ModelSwitched);
 
 // ── Human-in-the-Loop ──
 
@@ -563,6 +608,11 @@ export interface T2VEventMap {
   modelGated: [{ model: string | null; reasoningEffort: string | null }];
   /** The engine refused the reasoning effort for the model (400 `reasoning_effort_not_supported`). */
   reasoningEffortUnsupported: [{ model: string | null; reasoningEffort: string | null; supported: string[] }];
+  /**
+   * The model asked for was retired, and the engine used `to` instead (`model_switched`, on a
+   * turn's stream or a new session). Later turns, retries and new sessions send `to` in its place.
+   */
+  modelSwitched: [ModelSwitched];
 }
 
 // ── Theme ──

@@ -62,7 +62,7 @@ your Talk2View engine — no fonts, no CDN — and uses your page's font unless 
 pass `fontFamily`. Voice is the exception; see
 [What loads at runtime](#what-loads-at-runtime).
 
-**It is large: 376.3 KB gzip, excluding React.** A consumer who never imports
+**It is large: 377.4 KB gzip, excluding React.** A consumer who never imports
 `/chat` pays none of it.
 
 **Voice.** For partners with the realtime voice agent enabled, the launcher
@@ -130,7 +130,7 @@ function App() {
 
 That's it. `<Talk2View>` registers your tools and holds the chat state; `<ChatPanel>` is the UI — sign-in, streaming replies, tool calls and approvals. Both come from `@talk2view/sdk/ui`, and `<ChatPanel>` must be inside `<Talk2View>`.
 
-> `/ui` is smaller than the packaged chat (41.7 KB gzip against 376.3, plus
+> `/ui` is smaller than the packaged chat (41.9 KB gzip against 377.4, plus
 > syntax highlighting loaded on demand) and has no assistant-ui in it, which is
 > why it is still here.
 
@@ -288,7 +288,7 @@ Tools with `return_direct: true` skip the AI's post-processing step. The tool re
 There are four React entry points, and they do different jobs:
 
 - **`@talk2view/sdk/chat`** — the branded Talk2View chat, packaged: `<Talk2ViewChat>` and `<Talk2ViewChatLauncher>`, one stylesheet, nothing to configure. Start here. See [Chat UI](#chat-ui) above and [`docs/chat.md`](https://github.com/Talk2View/talk2view-typescript/blob/main/docs/chat.md).
-- **`@talk2view/sdk/ui`** — the previous chat panel, still supported: `<Talk2View>`, `<ChatPanel>`, `<ChatWidget>` and the components they are built from. 41.7 KB gzip against the packaged chat's 376.3, and no assistant-ui.
+- **`@talk2view/sdk/ui`** — the previous chat panel, still supported: `<Talk2View>`, `<ChatPanel>`, `<ChatWidget>` and the components they are built from. 41.9 KB gzip against the packaged chat's 377.4, and no assistant-ui.
 - **`@talk2view/sdk/react`** — headless: `<T2VProvider>` and hooks, for building your own UI.
 - **`@talk2view/sdk/assistant-ui`** — a runtime for [assistant-ui](https://www.assistant-ui.com): render the stock `<Thread />` on Talk2View. See [assistant-ui](#assistant-ui) below.
 
@@ -302,7 +302,7 @@ The root provider for the UI components. It creates the client, registers your t
   tools={myTools}                    // Optional — ClientTool[] (with execute) or schemas
   systemPrompt="You are..."          // Optional — sent with every message
   baseUrl="https://engine.talk2view.com"  // Optional, this is the default
-  model="gpt-4.1-mini"               // Optional, falls back to your partner default
+  model="gemini-3.8-flash"           // Optional, falls back to your partner default
   theme={{ accent: '#26C8B8' }}      // Optional
   debug={false}                      // Optional — log to the browser console
 >
@@ -357,7 +357,7 @@ The headless provider. Use it when you are building your own UI on the hooks bel
 <T2VProvider
   partnerKey="pk_live_..."   // Required
   baseUrl="https://engine.talk2view.com"  // Optional, this is the default
-  model="gpt-4.1-mini"      // Optional, uses your partner default
+  model="gemini-3.8-flash"  // Optional, uses your partner default
 >
   {children}
 </T2VProvider>
@@ -540,7 +540,7 @@ Main entry point. Use this directly for vanilla JS or non-React frameworks.
 const t2v = new Talk2View({
   partnerKey: 'pk_live_...',          // Required
   baseUrl: 'https://engine.talk2view.com', // Optional, this is the default
-  model: 'gpt-4.1-mini',             // Optional
+  model: 'gemini-3.8-flash',         // Optional
 });
 ```
 
@@ -700,6 +700,8 @@ Pass `reasoningEffort` (`'low'`, `'medium'` or `'high'`) in `T2VConfig`, in `sen
 
 An effort set in `T2VConfig.reasoningEffort` is sent with every new chat, and with every message that names no model of its own. A retry after a refusal leaves it out once, but the SDK never changes your config: on `modelGated` or `reasoningEffortUnsupported`, change or clear `reasoningEffort` yourself, or the next chat is refused again.
 
+`t2v.on('modelSwitched', (s) => ...)` fires when the model a message or a new chat asked for has been retired and the engine answered with a default instead (the engine's `model_switched` signal). `s.from` is the retired id and `s.to` the model used, with `s.toEffort`, `s.fromName` and `s.toName` when the engine has them; `s.kind` is `'llm'` for the chat model or `'image'` for the image model. For a chat model the SDK then sends `to`, with its effort, wherever it would have sent the retired id: later messages, `retryLastMessage()`, a session recovered mid-turn, and new chats started from `T2VConfig.model`. It does this at send time, for the end-user signed in at the time, and never changes your `T2VConfig`; set `model` there yourself to stop naming the retired one. A new chat always names `T2VConfig.model`, so a retired one there is reported again on each page load, and for each end-user who signs in, whatever model the end-user picked. `<Talk2ViewChat>`, the launcher and `<ChatPanel>` act on a chat-model switch only when the retired model is the one they send: the end-user's stored pick, or, with none stored, the configured model. They then store `to` and its effort as the pick and show a notice of up to two lines, worded by `modelSwitchedNotice(s)`; a switch of another model leaves the pick alone and shows nothing. `preferencesAfterModelSwitch(s, { model })` makes that decision for a picker of your own. Image switches always show the notice. If you drive a `T2VSession` yourself, nothing is substituted for you: read the `model_switched` `ChatEvent` and `session.modelSwitched`, and send `to` from then on.
+
 Old ids ending in `-thinking` or `-thinking-high` keep working as `model` values.
 
 ```typescript
@@ -733,7 +735,7 @@ Send a raw completions request (non-streaming):
 ```typescript
 const response = await t2v.completions({
   messages: [{ role: 'user', content: 'Hello' }],
-  model: 'gpt-4.1-mini',
+  model: 'gemini-3.8-flash',
 });
 ```
 

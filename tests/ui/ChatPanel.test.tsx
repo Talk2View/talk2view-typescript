@@ -117,3 +117,41 @@ describe('ChatPanel model footer', () => {
     expect(screen.getByText('gpt-5.5')).toBeTruthy();
   });
 });
+
+describe('ChatPanel model notice', () => {
+  const NOTICE = 'Google: Gemini 4 Argon is no longer available, so this chat switched to gemini-4-hydrogen-private.';
+
+  it('shows the model notice as a status line, apart from the error banner', () => {
+    chatState.modelNotice = NOTICE;
+    chatState.dismissModelNotice = vi.fn();
+    chatState.error = 'Something went wrong';
+    render(React.createElement(ChatPanel, {}));
+    const notice = screen.getByRole('status');
+    expect(notice.textContent).toBe(NOTICE);
+    // The title is on the text, not on the region, so it is not read as its name.
+    expect(notice.getAttribute('title')).toBeNull();
+    expect(notice.querySelector('span')?.getAttribute('title')).toBe(NOTICE);
+    // Directly above the error banner.
+    expect(notice.nextElementSibling).toBe(screen.getByRole('alert'));
+  });
+
+  it('dismisses the model notice', () => {
+    chatState.modelNotice = NOTICE;
+    chatState.dismissModelNotice = vi.fn();
+    render(React.createElement(ChatPanel, {}));
+    screen.getByRole('button', { name: 'Dismiss' }).click();
+    expect(chatState.dismissModelNotice).toHaveBeenCalledTimes(1);
+    // Focus goes back into the panel, not to the page. (Composer is stubbed
+    // out here, so it lands on the panel itself.)
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.contains(document.querySelector('[aria-live="polite"]'))).toBe(true);
+  });
+
+  it('keeps an empty live region mounted when there is no notice', () => {
+    const { container } = render(React.createElement(ChatPanel, {}));
+    expect(screen.queryByRole('status')).toBeNull();
+    const region = container.querySelector('[aria-live="polite"]');
+    expect(region).not.toBeNull();
+    expect(region!.textContent).toBe('');
+  });
+});

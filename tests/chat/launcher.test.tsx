@@ -412,6 +412,22 @@ describe('the panel opening by itself', () => {
     expect(await screen.findByText('Here you go.')).toBeTruthy();
   });
 
+  it('keeps a model notice that arrived while it was closed, and across a close and reopen', async () => {
+    const t2v = new Talk2View({ partnerKey: 'pk_test_x' });
+    await mount(<Talk2ViewChatLauncher client={t2v} />);
+    expect(panel()).toBeNull();
+    await act(async () => {
+      (t2v as unknown as { emitter: { emit: (e: string, p: unknown) => void } }).emitter.emit('modelSwitched', {
+        kind: 'llm', reason: 'retired', from: 'a', to: 'b', source: 'request',
+      });
+    });
+    await openPanel();
+    expect(await screen.findByText('a is no longer available, so this chat switched to b.')).toBeTruthy();
+    await closePanel();
+    await openPanel();
+    expect(await screen.findByText('a is no longer available, so this chat switched to b.')).toBeTruthy();
+  });
+
   it('opens when a guest is turned away, and shows them the way in', async () => {
     const t2v = new Talk2View({ partnerKey: 'pk_test_x' });
     await mount(<Talk2ViewChatLauncher client={t2v} />);

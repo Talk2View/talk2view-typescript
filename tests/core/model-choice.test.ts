@@ -8,6 +8,7 @@ import {
   modelPickerState,
   partnerDefaultChoice,
   preferencesAfterEffortRefusal,
+  preferencesAfterModelSwitch,
   reasoningEffortLabel,
   resolveModelChoice,
   splitLegacyModelId,
@@ -121,4 +122,29 @@ it('says what to store after a refused effort', () => {
   expect(preferencesAfterEffortRefusal({ model: 'gemini-4-hydrogen-thinking-high' }, { model: null, reasoningEffort: 'high' })).toBeNull();
   expect(preferencesAfterEffortRefusal({ model: 'gemini-4-hydrogen' }, refusal)).toBeNull();
   expect(preferencesAfterEffortRefusal({}, refusal)).toBeNull();
+});
+
+describe('preferencesAfterModelSwitch', () => {
+  const llm = { kind: 'llm', reason: 'retired', from: 'gemini-4-argon', to: 'gemini-4-hydrogen-private', toEffort: 'low', source: 'request' } as const;
+  it('stores to with its effort', () => {
+    expect(preferencesAfterModelSwitch(llm, { model: 'gemini-4-argon' })).toEqual({ model: 'gemini-4-hydrogen-private', reasoningEffort: 'low' });
+  });
+  it('stores to when nothing is picked', () => {
+    expect(preferencesAfterModelSwitch(llm, {})).toEqual({ model: 'gemini-4-hydrogen-private', reasoningEffort: 'low' });
+    expect(preferencesAfterModelSwitch(llm, { model: '' })).toEqual({ model: 'gemini-4-hydrogen-private', reasoningEffort: 'low' });
+  });
+  it('leaves a pick of another model alone', () => {
+    // e.g. the host's retired configured model, reported when a session is
+    // created, while the end-user picked a model of their own.
+    expect(preferencesAfterModelSwitch(llm, { model: 'medgemma-27b' })).toBeNull();
+  });
+  it('clears an effort the engine did not send', () => {
+    const next = preferencesAfterModelSwitch({ kind: 'llm', reason: 'retired', from: 'a', to: 'b', source: 'session' }, { model: 'a' });
+    expect(next).toEqual({ model: 'b', reasoningEffort: undefined });
+    // The key is there, so a merge over the stored preferences clears the old model's effort.
+    expect(next && 'reasoningEffort' in next).toBe(true);
+  });
+  it('ignores image switches', () => {
+    expect(preferencesAfterModelSwitch({ kind: 'image', reason: 'retired', from: 'a', to: 'b', source: 'request' }, { model: 'a' })).toBeNull();
+  });
 });

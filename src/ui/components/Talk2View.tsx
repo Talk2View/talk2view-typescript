@@ -2,7 +2,8 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { T2VProvider, useT2V } from '../../react/T2VProvider.js';
 import { useUserPreferences } from '../../react/useUserPreferences.js';
 import { usePartnerConfig } from '../../react/usePartnerConfig.js';
-import { preferencesAfterEffortRefusal, resolveModelChoice } from '../../model-choice.js';
+import { preferencesAfterEffortRefusal, preferencesAfterModelSwitch, resolveModelChoice } from '../../model-choice.js';
+import { modelSwitchedNotice } from '../../model-switched.js';
 import { Talk2ViewContext, ChatContext } from '../context.js';
 import { injectTheme, injectFonts } from '../theme.js';
 import { injectComponentStyles } from '../styles.js';
@@ -62,6 +63,9 @@ function InnerProvider({
   // Read by the refusal listeners below without re-subscribing on every change.
   const currentPreferences = useRef(preferences);
   currentPreferences.current = preferences;
+  // The model the next message is sent with, read by the modelSwitched listener.
+  const currentModel = useRef(resolvedModel);
+  currentModel.current = resolvedModel;
 
   // Inject theme + fonts + component styles
   useEffect(() => {
@@ -96,6 +100,8 @@ function InnerProvider({
   const [isAnonymous, setIsAnonymous] = useState(() => t2v.auth.isAnonymous());
   const [demoLimitReached, setDemoLimitReached] = useState(false);
   const [anonymousUnavailable, setAnonymousUnavailable] = useState(false);
+  // The notice for a retired model the engine replaced; a new switch replaces it.
+  const [modelNotice, setModelNotice] = useState<string | null>(null);
 
   useEffect(() => {
     // The engine refused the stored effort (or gated it): store what it will
@@ -118,6 +124,16 @@ function InnerProvider({
         if (refusal.reasoningEffort !== null) applyRefusal(refusal);
       }),
       t2v.on('reasoningEffortUnsupported', applyRefusal),
+      // A retired model was replaced. When it is the one this panel sends,
+      // store the replacement (and its effort), so the picker shows it and the
+      // next message sends it, and say so. A switch of another model (the
+      // host's configured one, reported when a session is created) leaves the
+      // end-user's pick alone and says nothing. Image switches are always told.
+      t2v.on('modelSwitched', (s) => {
+        const next = preferencesAfterModelSwitch(s, { model: currentModel.current });
+        if (next) updatePreferences(next);
+        if (next || s.kind === 'image') setModelNotice(modelSwitchedNotice(s));
+      }),
     ];
     return () => unsubs.forEach((u) => u());
   }, [t2v, updatePreferences]);
@@ -152,6 +168,7 @@ function InnerProvider({
   const stop = useCallback(() => t2v.stop(), [t2v]);
   const clearMessages = useCallback(() => t2v.clearMessages(), [t2v]);
   const clearError = useCallback(() => t2v.clearError(), [t2v]);
+  const dismissModelNotice = useCallback(() => setModelNotice(null), []);
 
   const t2vValue = useMemo(
     () => ({ t2v, user, isAuthenticated, isAnonymous, demoLimitReached, anonymousUnavailable }),
@@ -160,8 +177,10 @@ function InnerProvider({
   const chatValue = useMemo(() => ({
     messages, isLoading, error, pendingApproval, agentStatus, threadId, alwaysAllowedTools,
     sendMessage, approveToolCall, retryLastMessage, stop, clearMessages, clearError,
+    modelNotice, dismissModelNotice,
   }), [messages, isLoading, error, pendingApproval, agentStatus, threadId, alwaysAllowedTools,
-    sendMessage, approveToolCall, retryLastMessage, stop, clearMessages, clearError]);
+    sendMessage, approveToolCall, retryLastMessage, stop, clearMessages, clearError,
+    modelNotice, dismissModelNotice]);
 
   return (
     <Talk2ViewContext.Provider value={t2vValue}>

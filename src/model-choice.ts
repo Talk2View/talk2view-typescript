@@ -4,7 +4,7 @@
  * store after the engine refuses an effort. Pure functions; no React, DOM or
  * storage, so any UI (and the Python SDK's embed page) can share them.
  */
-import type { Model, PartnerConfig, ReasoningEffort, T2VConfig, UserPreferences } from './types.js';
+import type { Model, ModelSwitched, PartnerConfig, ReasoningEffort, T2VConfig, UserPreferences } from './types.js';
 
 /** A model id and the reasoning effort to send with it. Either may be absent. */
 export interface ModelChoice {
@@ -145,4 +145,29 @@ export function preferencesAfterEffortRefusal(
     return { model: refusal.model, reasoningEffort: undefined };
   }
   return null;
+}
+
+/**
+ * The preference write that follows a retired model (`modelSwitched`), given
+ * the model the chat would send now (`current.model`: the stored pick, else
+ * the configured model).
+ *
+ * The replacement and its effort when the retired model is that one, or when
+ * there is none. `reasoningEffort` is always a key, `undefined` when the
+ * engine sent none, so an effort chosen for the retired model is cleared
+ * rather than refused on the next turn.
+ *
+ * Null, nothing to store, when the chat would send another model: the switch
+ * was of a model the end-user is not using, such as a host's retired
+ * configured model reported when a session is created. Null for an image
+ * switch too: the stored preferences hold no image model.
+ */
+export function preferencesAfterModelSwitch(
+  s: ModelSwitched,
+  current: Pick<ModelChoice, 'model'>,
+): Partial<UserPreferences> | null {
+  if (s.kind !== 'llm') return null;
+  const pick = present(current.model);
+  if (pick && pick !== s.from) return null;
+  return { model: s.to, reasoningEffort: s.toEffort };
 }
