@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-17
+
+### Added
+
+- **Gemini Live Duplex voice model (`gemini-live-duplex`).** A fifth voice model, on Google's Gemini Live Duplex: it listens while it talks, so the end-user can speak over it as on a phone call. It works best in English. It runs over the same connection as Gemini Live, with the same events, `ended` reasons and time limit; the end-user's captions show a line at a time. `VoiceModelId` and `VOICE_MODEL_NAMES` include it, and `callStarted` reports it. It is off until the partner turns it on in the dashboard; apps on an older SDK keep their current voice models.
+
 ## [0.29.0] - 2026-12-07
 
 ### Added

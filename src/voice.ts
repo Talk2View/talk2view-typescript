@@ -44,7 +44,13 @@ import type {
 // ── Voice models ──
 
 /** The voice models this SDK can run, as it asks the engine for them. */
-export const VOICE_MODELS_THIS_SDK_RUNS: readonly VoiceModelId[] = ['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live'];
+export const VOICE_MODELS_THIS_SDK_RUNS: readonly VoiceModelId[] = [
+  'gemini-live',
+  'elevenlabs',
+  'elevenlabs-medical',
+  'elevenlabs-medical-live',
+  'gemini-live-duplex',
+];
 
 /**
  * The voice models whose mint carries the `elevenlabs` object: each runs on
@@ -52,7 +58,7 @@ export const VOICE_MODELS_THIS_SDK_RUNS: readonly VoiceModelId[] = ['gemini-live
  */
 export const HOSTED_AGENT_VOICE_MODELS: readonly VoiceModelId[] = ['elevenlabs', 'elevenlabs-medical-live'];
 
-/** Every ElevenLabs voice model: a retry after one can't connect leaves them all out. */
+/** Every ElevenLabs voice model: a retry after one can't connect leaves them all out (Gemini Live Duplex stays in: another vendor). */
 const ELEVENLABS_VOICE_MODELS: readonly VoiceModelId[] = ['elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live'];
 
 /**
