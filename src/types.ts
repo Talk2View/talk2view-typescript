@@ -645,7 +645,12 @@ export interface VoiceIceServer {
 }
 
 /** What runs a voice call. */
-export type VoiceModelId = 'gemini-live' | 'elevenlabs' | 'elevenlabs-medical' | 'elevenlabs-medical-live';
+export type VoiceModelId =
+  | 'gemini-live'
+  | 'elevenlabs'
+  | 'elevenlabs-medical'
+  | 'elevenlabs-medical-live'
+  | 'gemini-live-duplex';
 
 /** Body of `POST /v1/voice/sessions`. Every field is optional. */
 export interface VoiceSessionRequest {

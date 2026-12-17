@@ -187,7 +187,7 @@ describe('T2VVoice.start', () => {
     await w.voice.start({ systemPrompt: 'Update the study list table.' });
     expect(w.deps.request).toHaveBeenCalledWith('/v1/voice/sessions', {
       method: 'POST',
-      body: JSON.stringify({ system_prompt: 'Update the study list table.', voice_models: ['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live'] }),
+      body: JSON.stringify({ system_prompt: 'Update the study list table.', voice_models: ['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live', 'gemini-live-duplex'] }),
     });
   });
 
@@ -196,7 +196,7 @@ describe('T2VVoice.start', () => {
     await w.voice.start({ systemPrompt: '   ' });
     expect(w.deps.request).toHaveBeenCalledWith('/v1/voice/sessions', {
       method: 'POST',
-      body: JSON.stringify({ voice_models: ['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live'] }),
+      body: JSON.stringify({ voice_models: ['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live', 'gemini-live-duplex'] }),
     });
   });
 
@@ -206,7 +206,7 @@ describe('T2VVoice.start', () => {
     expect(w.deps.ensureSession).toHaveBeenCalledOnce();
     expect(w.deps.request).toHaveBeenCalledWith('/v1/voice/sessions', {
       method: 'POST',
-      body: JSON.stringify({ voice_models: ['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live'] }),
+      body: JSON.stringify({ voice_models: ['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live', 'gemini-live-duplex'] }),
     });
     const c = w.client();
     expect((c.opts.transport as FakeTransport).iceServers).toEqual([
@@ -290,7 +290,7 @@ describe('T2VVoice.start: the voice model', () => {
     await w.voice.start({ systemPrompt: 'Page' });
     expect(w.deps.request).toHaveBeenCalledWith('/v1/voice/sessions', {
       method: 'POST',
-      body: JSON.stringify({ system_prompt: 'Page', voice_models: ['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live'], language: 'fr-CA' }),
+      body: JSON.stringify({ system_prompt: 'Page', voice_models: ['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live', 'gemini-live-duplex'], language: 'fr-CA' }),
     });
   });
 
@@ -299,7 +299,7 @@ describe('T2VVoice.start: the voice model', () => {
     await w.voice.start();
     expect(w.deps.request).toHaveBeenCalledWith('/v1/voice/sessions', {
       method: 'POST',
-      body: JSON.stringify({ voice_models: ['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live'] }),
+      body: JSON.stringify({ voice_models: ['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live', 'gemini-live-duplex'] }),
     });
     expect(w.voice.state).toBe('listening');
   });
@@ -310,7 +310,7 @@ describe('T2VVoice.start: the voice model', () => {
     await w.voice.start();
     expect(w.deps.request).toHaveBeenCalledWith('/v1/voice/sessions', {
       method: 'POST',
-      body: JSON.stringify({ voice_models: ['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live'], language }),
+      body: JSON.stringify({ voice_models: ['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live', 'gemini-live-duplex'], language }),
     });
   });
 
@@ -318,7 +318,7 @@ describe('T2VVoice.start: the voice model', () => {
     const w = world();
     await w.voice.start();
     const body = JSON.parse((w.deps.request as any).mock.calls[0][1].body);
-    expect(body.voice_models).toEqual(['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live']);
+    expect(body.voice_models).toEqual(['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live', 'gemini-live-duplex']);
   });
 
   it('an elevenlabs-medical mint takes the Pipecat path and reports its voice model', async () => {
@@ -336,6 +336,24 @@ describe('T2VVoice.start: the voice model', () => {
     });
     expect(loadElevenLabs).not.toHaveBeenCalled();
     expect(started).toEqual([{ voiceModel: 'elevenlabs-medical', greeting: null }]);
+  });
+
+  it('a gemini-live-duplex mint takes the Pipecat path and reports its voice model', async () => {
+    const loadElevenLabs = vi.fn();
+    const duplex = { ...MINT, voice_model: 'gemini-live-duplex' };
+    const w = world({ loadElevenLabs, request: vi.fn(async () => duplex) as unknown as T2VVoiceDeps['request'] });
+    const started: unknown[] = [];
+    w.voice.on('callStarted', (c) => started.push(c));
+    await w.voice.start();
+    expect(w.client().connectParams).toEqual({
+      webrtcRequestParams: {
+        endpoint: MINT.voice_url,
+        requestData: { ticket: MINT.ticket, partner_key: 'pk_test_x', access_token: 'jwt-1' },
+      },
+    });
+    expect(loadElevenLabs).not.toHaveBeenCalled();
+    expect(started).toEqual([{ voiceModel: 'gemini-live-duplex', greeting: null }]);
+    expect(VOICE_MODEL_NAMES['gemini-live-duplex']).toBe('Gemini Live Duplex');
   });
 
   it('a medical call that cannot connect reports the error and does not mint again', async () => {
@@ -1833,9 +1851,9 @@ describe('T2VVoice.start: an ElevenLabs call', () => {
     w.el.control.failWith = new Error('could not establish signal connection');
     await w.voice.start();
     expect(w.request.mock.calls.map((c) => [c[0], bodyOf(c[1])])).toEqual([
-      ['/v1/voice/sessions', { voice_models: ['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live'] }],
+      ['/v1/voice/sessions', { voice_models: ['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live', 'gemini-live-duplex'] }],
       ['/v1/voice/calls/conv_1/end', { reason: 'connect_failed' }],
-      ['/v1/voice/sessions', { voice_models: ['gemini-live'] }],
+      ['/v1/voice/sessions', { voice_models: ['gemini-live', 'gemini-live-duplex'] }],
     ]);
     expect(w.notes).toEqual([couldNotConnectNote('gemini-live', 'elevenlabs-medical-live')]);
     expect(w.started).toEqual([{ voiceModel: 'gemini-live', greeting: null }]);
@@ -2044,9 +2062,9 @@ describe('T2VVoice.start: an ElevenLabs call', () => {
     w.el.control.failWith = new Error('could not establish signal connection');
     await w.voice.start();
     expect(w.request.mock.calls.map((c) => [c[0], bodyOf(c[1])])).toEqual([
-      ['/v1/voice/sessions', { voice_models: ['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live'] }],
+      ['/v1/voice/sessions', { voice_models: ['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live', 'gemini-live-duplex'] }],
       ['/v1/voice/calls/conv_1/end', { reason: 'connect_failed' }],
-      ['/v1/voice/sessions', { voice_models: ['gemini-live'] }],
+      ['/v1/voice/sessions', { voice_models: ['gemini-live', 'gemini-live-duplex'] }],
     ]);
     expect(w.request.mock.calls[1]![1]).toMatchObject({ method: 'POST', keepalive: true });
     expect(w.notes).toEqual(['Using Gemini Live — ElevenLabs couldn’t connect.']);
@@ -2071,7 +2089,7 @@ describe('T2VVoice.start: an ElevenLabs call', () => {
     w.el.control.failWith = new Error('could not establish signal connection');
     await w.voice.start();
     const bodies = w.request.mock.calls.filter((c) => c[0] === '/v1/voice/sessions').map((c) => bodyOf(c[1]).voice_models);
-    expect(bodies).toEqual([['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live'], ['gemini-live']]);
+    expect(bodies).toEqual([['gemini-live', 'elevenlabs', 'elevenlabs-medical', 'elevenlabs-medical-live', 'gemini-live-duplex'], ['gemini-live', 'gemini-live-duplex']]);
     expect(w.started).toEqual([{ voiceModel: 'gemini-live', greeting: null }]);
   });
 

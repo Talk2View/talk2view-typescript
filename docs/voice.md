@@ -9,8 +9,8 @@ Voice is off until you turn it on in the dashboard's Settings → Voice. While i
 is off, `/v1/config` returns `voice_agent_enabled: false` and nothing below
 shows.
 
-A voice call runs on one of four voice models: Gemini Live, ElevenLabs,
-ElevenLabs Medical or ElevenLabs Medical Live. Which one is decided for each call: see
+A voice call runs on one of five voice models: Gemini Live, ElevenLabs,
+ElevenLabs Medical, ElevenLabs Medical Live or Gemini Live Duplex. Which one is decided for each call: see
 [Voice models](#voice-models).
 
 ## In the launcher
@@ -34,7 +34,7 @@ right now. Try again shortly." When a tool call needs the end-user's go-ahead
 or approval, its card appears in the same place.
 
 While the call runs, call captions show what the end-user and the agent say,
-under the note and newest at the bottom, on all four voice models. They are on by
+under the note and newest at the bottom, on all five voice models. They are on by
 default and are cleared when the call ends. To turn them off:
 
 ```tsx
@@ -79,9 +79,10 @@ panel above the voice button while the call runs: the agent's, and the
 end-user's in a quieter colour, newest at the bottom. Past a few lines the
 older ones scroll away, and the panel stays clear of the button.
 
-- **All four voice models.** On a Gemini Live call, and on an ElevenLabs
+- **All five voice models.** On a Gemini Live call, and on an ElevenLabs
   Medical call, which runs over the same connection, the end-user's words show
-  as they speak them. On an ElevenLabs call, and on an ElevenLabs Medical Live
+  as they speak them. On a Gemini Live Duplex call, which runs over the same
+  connection too, they show a line at a time. On an ElevenLabs call, and on an ElevenLabs Medical Live
   call, which runs over the ElevenLabs connection, they show a line at a time, and the
   agent's greeting is the first caption, so the note above says "Listening"
   instead of repeating it. When the end-user cuts an ElevenLabs agent short,
@@ -149,7 +150,7 @@ a call as `'stopped'`, with no error.
 
 ## Voice models
 
-A voice call runs on one of four voice models:
+A voice call runs on one of five voice models:
 
 | Voice model | Id | |
 |---|---|---|
@@ -157,11 +158,12 @@ A voice call runs on one of four voice models:
 | ElevenLabs | `elevenlabs` | The most natural-sounding voice. It uses more credits per minute. |
 | ElevenLabs Medical | `elevenlabs-medical` | Understands medical terms; a doctor's voice. |
 | ElevenLabs Medical Live | `elevenlabs-medical-live` | Understands medical terms; the most natural-sounding voice. It uses more credits per minute. |
+| Gemini Live Duplex | `gemini-live-duplex` | Listens while it talks, like a phone call; best in English. It uses more credits per minute. |
 
 **Who chooses.** The partner chooses which voice models the app offers, and its
 default voice model, on the Voice card of the dashboard's Settings page. Gemini
-Live is on by default. ElevenLabs, ElevenLabs Medical and ElevenLabs Medical
-Live are off until the partner turns them on, and a voice model can be marked premium, so that only
+Live is on by default. ElevenLabs, ElevenLabs Medical, ElevenLabs Medical
+Live and Gemini Live Duplex are off until the partner turns them on, and a voice model can be marked premium, so that only
 end-users on a paid tier can use it. An end-user can set a preferred voice
 model on the Voice section of their Profile page; without one, and for an
 anonymous user, a voice call uses the app's default voice model. The engine decides when each call starts, so a
@@ -182,7 +184,7 @@ to it wherever suits you.
 
 ```ts
 t2v.voice.on('note', (text) => { /* "Using Gemini Live — ElevenLabs couldn’t connect." */ });
-t2v.voice.on('callStarted', ({ voiceModel, greeting }) => { /* 'gemini-live' | 'elevenlabs' | 'elevenlabs-medical' | 'elevenlabs-medical-live' */ });
+t2v.voice.on('callStarted', ({ voiceModel, greeting }) => { /* 'gemini-live' | 'elevenlabs' | 'elevenlabs-medical' | 'elevenlabs-medical-live' | 'gemini-live-duplex' */ });
 ```
 
 - `note` is the engine's word when the voice call is not running on the voice
@@ -211,7 +213,7 @@ ElevenLabs couldn’t connect." If the app offers no other voice model,
 The error's message is "Voice isn’t available right now.", and `<VoiceButton>`
 shows the same words.
 
-**Ending a call.** All four voice models end a call with the same `ended`
+**Ending a call.** All five voice models end a call with the same `ended`
 reasons and report the same `error` types, so code written for one runs against
 the others. A call that reaches the 15-minute cap ends as `session_cap` on any
 of them.
@@ -219,8 +221,8 @@ When the end-user's budget runs out mid-call, the agent says so and the call
 ends as `budget_exhausted`, with an `insufficient_credit` error.
 
 **SDK version.** ElevenLabs needs `@talk2view/sdk` 0.23.0 or newer,
-ElevenLabs Medical 0.25.0 or newer, and ElevenLabs Medical Live 0.28.0 or
-newer. An older SDK never gets a voice model it
+ElevenLabs Medical 0.25.0 or newer, ElevenLabs Medical Live 0.28.0 or
+newer, and Gemini Live Duplex 0.30.0 or newer. An older SDK never gets a voice model it
 doesn't know, whatever the preferred or the default voice model. An SDK older
 than 0.23.0 asks only for Gemini Live; where the app doesn't offer Gemini Live,
 it shows "Voice isn’t available right now."

@@ -34,4 +34,5 @@ export const VOICE_MODEL_NAMES: Record<VoiceModelId, string> = {
   elevenlabs: 'ElevenLabs',
   'elevenlabs-medical': 'ElevenLabs Medical',
   'elevenlabs-medical-live': 'ElevenLabs Medical Live',
+  'gemini-live-duplex': 'Gemini Live Duplex',
 };
