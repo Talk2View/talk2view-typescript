@@ -206,8 +206,15 @@ export class Talk2View {
     this.config = config;
     this.client = new T2VClient(config);
     this.auth = new T2VAuth(this.client);
-    this.tools = new T2VTools(this.client);
-    this.skills = new T2VSkills(this.client);
+    // What each registration was sent for: who is signed in, and the engine
+    // session the client knows of, so an identical list is not sent again to
+    // the session that already holds it.
+    const scope = () => ({
+      userId: this.auth.getUser?.()?.id ?? null,
+      sessionId: this.currentSession?.id ?? null,
+    });
+    this.tools = new T2VTools(this.client, { scope, defaultTimeoutMs: config.toolTimeoutMs });
+    this.skills = new T2VSkills(this.client, scope);
 
     // Seed the tracked identity from any session already restored at construction
     // time, so an initial auth event that merely re-announces the same user does
@@ -287,6 +294,11 @@ export class Talk2View {
 
   /**
    * Create a new chat session.
+   *
+   * The client tools and the end-user's skills are registered on it (they are
+   * session-scoped on the engine), alongside the session request rather than
+   * after it. A list the engine already accepted on this very session, for
+   * this end-user, unchanged since, is not sent again.
    */
   async createSession(): Promise<T2VSession> {
     const withoutEffort = this._createSessionWithoutEffort;
@@ -296,45 +308,82 @@ export class Talk2View {
     });
     // Retrying a refused effort: the replacement's model only, not its effort.
     const choice = withoutEffort ? { model: replaced.model } : replaced;
-    const response = await this.client.request<CreateSessionResponse>('/v1/sessions', {
+    // A DELETE from clearSession() still on its way must land first, or it
+    // could delete the session this creates, with what is registered on it.
+    if (this._sessionDelete) await this._sessionDelete;
+    const created = this.client.request<CreateSessionResponse>('/v1/sessions', {
       method: 'POST',
       body: JSON.stringify({
         model: choice.model,
         ...(choice.reasoningEffort ? { reasoning_effort: choice.reasoningEffort } : {}),
       }),
     });
+    const createdId = created.then(
+      (r) => r.session_id,
+      () => null,
+    );
+
+    // Tools and skills are session-scoped on the engine. Both requests go now,
+    // in parallel with the session request (they reach the end-user's one
+    // engine session, so their order does not matter), unless the engine
+    // already holds the same list on a known session: then they wait for the
+    // session id and are skipped when it is that one. Failure is non-fatal:
+    // the session is still usable, and the provider-level effect retries
+    // registration on the next render cycle.
+    const fresh = this._registrationsStale;
+    this._registrationsStale = false;
+    const options = { session: createdId, fresh };
+    const toolsRun = this.tools.reRegister(options).then(
+      (result) => result?.registered ?? null,
+      (err: unknown) => {
+        console.warn('[Talk2View] Failed to re-register tools on new session:', err);
+        return null;
+      },
+    );
+    // Skills are session-scoped too, and the end-user's live on their device:
+    // a host that loaded them once would otherwise lose them the moment the
+    // session turned over — on sign-in, on recovery, on a fresh visit.
+    const userSkills = this.skills.getAll();
+    const skillsRun =
+      userSkills.length > 0
+        ? this.skills.register(userSkills, options).then(
+            () => undefined,
+            (err: unknown) => {
+              console.warn('[Talk2View] Failed to re-register skills on new session:', err);
+            },
+          )
+        : undefined;
+
+    // The registrations never reject (failures are logged above), so nothing
+    // is left unhandled when this throws.
+    const response = await created;
 
     const session = new T2VSession(response, this.client, this.tools, this.config);
     this.currentSession = session;
     if (session.modelSwitched) this.applyModelSwitch(session.modelSwitched);
 
-    // Re-register tools on the new session (tools are session-scoped on the server).
-    // Failure is non-fatal — the session is still usable; the provider-level effect
-    // will retry registration on the next render cycle.
-    try {
-      const result = await this.tools.reRegister();
-      if (result) {
-        for (const listener of this.sessionCreateListeners) {
-          listener(result.registered);
-        }
-      }
-    } catch (err) {
-      console.warn('[Talk2View] Failed to re-register tools on new session:', err);
-    }
-
-    // Skills are session-scoped too, and the end-user's live on their device:
-    // a host that loaded them once would otherwise lose them the moment the
-    // session turned over — on sign-in, on recovery, on a fresh visit.
-    const userSkills = this.skills.getAll();
-    if (userSkills.length > 0) {
-      try {
-        await this.skills.register(userSkills);
-      } catch (err) {
-        console.warn('[Talk2View] Failed to re-register skills on new session:', err);
+    const [toolNames] = await Promise.all([toolsRun, skillsRun]);
+    if (toolNames) {
+      for (const listener of this.sessionCreateListeners) {
+        listener(toolNames);
       }
     }
 
     return session;
+  }
+
+  /** A `DELETE /v1/sessions/:id` from {@link clearSession} still in flight. */
+  private _sessionDelete: Promise<void> | null = null;
+
+  /**
+   * Set when the engine session is gone (deleted by {@link clearSession}, or
+   * lost mid-turn) and with it what was registered on it: the next
+   * {@link createSession} sends the tools and skills without first checking.
+   */
+  private _registrationsStale = false;
+
+  private forgetRegistrations(): void {
+    this._registrationsStale = true;
   }
 
   /** Whether `session` is still the live session — false if clearSession() or an identity change replaced it since. */
@@ -387,7 +436,9 @@ export class Talk2View {
     const userId = this.auth.getUser?.()?.id ?? null;
     if (userId === null) return true;
     if (this._toolsFor?.userId !== userId) {
-      const run = this.tools.reRegister().then(
+      // Skipped when the chat session the call will run on already holds them.
+      const current = this.currentSession?.id;
+      const run = this.tools.reRegister(current ? { session: Promise.resolve(current) } : undefined).then(
         () => undefined,
         (err: unknown) => {
           if (this._toolsFor?.run === run) this._toolsFor = null;
@@ -548,6 +599,7 @@ export class Talk2View {
         // handler on the client side may already have run — resending the
         // turn risks running it twice. Report the loss instead.
         this.currentSession = null;
+        this.forgetRegistrations();
         yield { type: 'error', message: SESSION_LOST_MESSAGE, errorType: 'session_lost' };
         return;
       }
@@ -558,6 +610,8 @@ export class Talk2View {
     }
 
     this.currentSession = null;
+    // The engine lost the session, and what was registered on it.
+    this.forgetRegistrations();
     const newSession = await this.createSession();
     // createSession() awaits tool re-registration before returning, and
     // during that window clearSession() or an identity change may have run —
@@ -735,6 +789,7 @@ export class Talk2View {
       // For an allowed tool the client has already run it, so resending the turn
       // could run it twice: drop the session and let the end-user decide.
       this.currentSession = null;
+      this.forgetRegistrations();
       this.setPendingApproval(null);
       yield {
         type: 'error',
@@ -758,8 +813,21 @@ export class Talk2View {
   clearSession(): void {
     if (this.currentSession) {
       const sessionId = this.currentSession.id;
-      // Fire-and-forget — don't block the UI on server cleanup
-      this.client.request(`/v1/sessions/${sessionId}`, { method: 'DELETE' }).catch(() => {});
+      // Not awaited here: the UI is not held up by server cleanup. The next
+      // createSession() waits for it, so it cannot delete the session that
+      // replaces this one.
+      const deleted: Promise<void> = this.client
+        .request(`/v1/sessions/${sessionId}`, { method: 'DELETE' })
+        .then(
+          () => undefined,
+          () => undefined,
+        )
+        .finally(() => {
+          if (this._sessionDelete === deleted) this._sessionDelete = null;
+        });
+      this._sessionDelete = deleted;
+      // The tools and skills went with it; the next session gets them afresh.
+      this.forgetRegistrations();
     }
     this.currentSession = null;
     for (const listener of this.sessionClearListeners) {
@@ -1440,7 +1508,7 @@ export { T2VClient } from './client.js';
 export { T2VSession } from './sessions.js';
 export type { TurnOptions } from './sessions.js';
 export { T2VSkills } from './skills.js';
-export { T2VTools } from './tools.js';
+export { T2VTools, DEFAULT_TOOL_TIMEOUT_MS } from './tools.js';
 /** @internal Exported for typing `t2v.on(...)`. Not part of the supported surface. */
 export { TypedEventEmitter } from './event-emitter.js';
 export { T2VError, AuthenticationError, PartnerKeyError, SessionError, NetworkError, REASONING_EFFORT_RESET_MESSAGE } from './errors.js';
@@ -1479,6 +1547,7 @@ export type {
   ClientTool,
   ClientToolSchema,
   ToolHandler,
+  ToolCallContext,
   TokenResponse,
   SignupOutcome,
   ToolCallInterrupt,

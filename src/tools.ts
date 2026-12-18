@@ -3,6 +3,12 @@
  */
 
 import type { T2VClient } from './client.js';
+import {
+  canonicalKey,
+  SentRegistration,
+  type RegisterOptions,
+  type RegistrationScope,
+} from './registration.js';
 import type {
   ClientTool,
   ClientToolSchema,
@@ -11,6 +17,42 @@ import type {
   ToolHandler,
   ToolPermissionCallback,
 } from './types.js';
+
+/** A tool handler's time limit when neither the tool nor the config sets one. */
+export const DEFAULT_TOOL_TIMEOUT_MS = 30_000;
+
+/** The longest delay `setTimeout` takes; a longer one would fire at once. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+export interface T2VToolsOptions {
+  /** The end-user and engine session a registration is sent for. */
+  scope?: () => RegistrationScope;
+  /** `T2VConfig.toolTimeoutMs`. */
+  defaultTimeoutMs?: number;
+}
+
+/** A limit in ms, or null for none: `0`, a negative number, `Infinity` or past what a timer can hold. */
+function effectiveLimit(ms: number | undefined, fallback: number): number | null {
+  const value = typeof ms === 'number' && !Number.isNaN(ms) ? ms : fallback;
+  if (!(value > 0) || value > MAX_TIMER_MS) return null;
+  return value;
+}
+
+/** "30 s", "0.5 s", "1.25 s". */
+function seconds(ms: number): string {
+  return `${Number((ms / 1000).toFixed(2))} s`;
+}
+
+/** A thrown value as the message the agent gets. */
+function errorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'string') return err;
+  try {
+    return JSON.stringify(err);
+  } catch {
+    return String(err);
+  }
+}
 
 /**
  * Strip null/undefined — and empty objects — from tool args.
@@ -41,8 +83,18 @@ export class T2VTools {
   private handlers: Map<string, ToolHandler> = new Map();
   private schemas: ClientToolSchema[] = [];
   private permissions: Map<string, boolean | ToolPermissionCallback> = new Map();
+  private timeouts: Map<string, number> = new Map();
+  private readonly sent = new SentRegistration();
+  private readonly scope: () => RegistrationScope;
+  private readonly defaultTimeoutMs: number;
 
-  constructor(private readonly client: T2VClient) {}
+  constructor(
+    private readonly client: T2VClient,
+    options: T2VToolsOptions = {},
+  ) {
+    this.scope = options.scope ?? (() => ({ userId: null, sessionId: null }));
+    this.defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS;
+  }
 
   /**
    * Validate tool arguments against the registered schema.
@@ -132,6 +184,7 @@ export class T2VTools {
     const schemasToRegister: ClientToolSchema[] = [];
     const nextHandlers = new Map<string, ToolHandler>();
     const nextPermissions = new Map<string, boolean | ToolPermissionCallback>();
+    const nextTimeouts = new Map<string, number>();
 
     for (const tool of tools) {
       // Extract schema (without execute)
@@ -161,6 +214,7 @@ export class T2VTools {
       if (tool.permission !== undefined && tool.permission !== false) {
         nextPermissions.set(tool.name, tool.permission);
       }
+      if (tool.timeoutMs !== undefined) nextTimeouts.set(tool.name, tool.timeoutMs);
     }
 
     // Rebuilt from the tools listed, not merged. `schemas` is replaced
@@ -173,17 +227,39 @@ export class T2VTools {
     // listed keeps its handler (above).
     this.handlers = nextHandlers;
     this.permissions = nextPermissions;
+    this.timeouts = nextTimeouts;
     this.schemas = schemasToRegister;
 
-    return this.client.request<RegisterToolsResponse>('/v1/tools/register', {
-      method: 'POST',
-      body: JSON.stringify({ tools: schemasToRegister }),
-    });
+    return this.send(schemasToRegister);
+  }
+
+  /**
+   * POST the list, and on success record it as held for the end-user it went
+   * for: on the session `options.session` resolves to, else on the session the
+   * client knew of when it went. With `options.session`, a list already held
+   * on that session is not sent again.
+   */
+  private send(schemas: ClientToolSchema[], options?: RegisterOptions): Promise<RegisterToolsResponse> {
+    return this.sent.run(
+      this.scope(),
+      canonicalKey(schemas),
+      options,
+      () =>
+        this.client.request<RegisterToolsResponse>('/v1/tools/register', {
+          method: 'POST',
+          body: JSON.stringify({ tools: schemas }),
+        }),
+      () => ({ registered: schemas.map((t) => t.name), count: schemas.length }),
+    );
   }
 
   /**
    * Execute a tool call locally using the registered handler.
-   * Returns the result string, or an error JSON string if the tool is unknown.
+   * Returns the result string, or an error JSON string if the tool is unknown,
+   * its arguments are invalid, its handler throws, or its handler runs past
+   * its time limit (the tool's `timeoutMs`, else `T2VConfig.toolTimeoutMs`,
+   * else 30 s). On a time-out the handler's `signal` is aborted and whatever
+   * it returns later is ignored.
    */
   async executeToolCall(
     toolName: string,
@@ -208,27 +284,34 @@ export class T2VTools {
       };
     }
 
+    const controller = new AbortController();
+    // A handler that throws synchronously is caught here as well.
+    const run = Promise.resolve()
+      .then(() => handler(cleanArgs, { signal: controller.signal }))
+      .then(
+        (raw: unknown) => ({
+          result: typeof raw === 'string' ? raw : JSON.stringify(raw) ?? '',
+          isError: false,
+        }),
+        (err: unknown) => ({ result: JSON.stringify({ error: errorMessage(err) }), isError: true }),
+      );
+
+    const limit = effectiveLimit(this.timeouts.get(toolName), this.defaultTimeoutMs);
+    if (limit === null) return run;
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<{ result: string; isError: boolean }>((resolve) => {
+      timer = setTimeout(() => {
+        const message = `Tool "${toolName}" timed out after ${seconds(limit)}`;
+        controller.abort(new DOMException(message, 'TimeoutError'));
+        resolve({ result: JSON.stringify({ error: message }), isError: true });
+      }, limit);
+    });
     try {
-      const raw = await handler(cleanArgs);
-      const result = typeof raw === 'string' ? raw : JSON.stringify(raw) ?? '';
-      return { result, isError: false };
-    } catch (err) {
-      let message: string;
-      if (err instanceof Error) {
-        message = err.message;
-      } else if (typeof err === 'string') {
-        message = err;
-      } else {
-        try {
-          message = JSON.stringify(err);
-        } catch {
-          message = String(err);
-        }
-      }
-      return {
-        result: JSON.stringify({ error: message }),
-        isError: true,
-      };
+      // First to settle wins: a result that arrives after the time-out is dropped.
+      return await Promise.race([run, timedOut]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -278,13 +361,13 @@ export class T2VTools {
    * Called automatically when a new session is created so that
    * session-scoped tools survive a clear-chat / session reset.
    * Returns null if no schemas are registered.
+   *
+   * `options` is internal: the client passes the session it is creating, and
+   * an unchanged list the engine already holds on that session is not sent.
    */
-  async reRegister(): Promise<RegisterToolsResponse | null> {
+  async reRegister(options?: RegisterOptions): Promise<RegisterToolsResponse | null> {
     if (this.schemas.length === 0) return null;
-    return this.client.request<RegisterToolsResponse>('/v1/tools/register', {
-      method: 'POST',
-      body: JSON.stringify({ tools: this.schemas }),
-    });
+    return this.send(this.schemas, options);
   }
 
   /**

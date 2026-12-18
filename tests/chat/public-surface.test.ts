@@ -72,6 +72,7 @@ const CONFIG_PROPS = [
   'requestTimeout',
   'debug',
   'anonymousAutoStart',
+  'toolTimeoutMs',
 ];
 
 /** What the launcher adds on top. */

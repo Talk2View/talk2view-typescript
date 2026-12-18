@@ -745,7 +745,11 @@ whose `type` is `sign_in_required`. One call asks for one reply, with
 
 #### `t2v.createSession()` / `t2v.getSession()`
 
-For advanced use cases where you need direct session control:
+For advanced use cases where you need direct session control. `createSession()`
+also registers your tools and the end-user's skills on the new session. They go
+in parallel with the session request rather than after it, and a list the
+engine already holds on that same session, for the same end-user, is not sent
+again.
 
 ```typescript
 const session = await t2v.createSession();
@@ -810,7 +814,8 @@ const myTool: ClientTool = {
 | `parameters.properties` | `Record<string, { type, description }>` | Yes | Argument definitions |
 | `parameters.required` | `string[]` | No | Required argument names |
 | `return_direct` | `boolean` | No | Skip AI post-processing (default: `false`) |
-| `execute` | `(args) => Promise<string>` | Yes* | Local execution handler |
+| `timeoutMs` | `number` | No | How long `execute` may run before the call is answered with an error (default: `T2VConfig.toolTimeoutMs`, 30000). `0` or `Infinity` means no limit. Kept on the client, never sent to the engine. |
+| `execute` | `(args, context?) => Promise<string>` | Yes* | Local execution handler. `context.signal` aborts when the call times out. |
 
 *`execute` is required on `ClientTool`. If using `ClientToolSchema` with `t2v.tools.handle()`, provide the handler separately.
 
@@ -842,6 +847,31 @@ The `execute` function receives the AI's arguments as a `Record<string, unknown>
 
 - Return `JSON.stringify(...)` for structured results
 - Throw an error or return an error string if the tool fails — the SDK catches it and sends the message back to the AI as `{ result: '{"error":"..."}', is_error: true }`, so the agent can explain or try something else
+
+### Time limit
+
+A handler that never settles (a request that stalls, a dialog nobody answers) would hold the turn, or a voice reply, open forever. So each call has a time limit: 30 seconds unless the tool's `timeoutMs` or `T2VConfig.toolTimeoutMs` says otherwise, and `0` or `Infinity` turns it off. When it runs out, the agent gets `{"error":"Tool \"name\" timed out after 30 s"}` as an error result, the same shape as a thrown error, and the turn goes on.
+
+The handler's second argument carries an `AbortSignal` that is aborted at that moment (its `reason` is a `TimeoutError` `DOMException`). Whatever the handler returns afterwards is ignored and never sent, so use the signal to stop the work:
+
+```typescript
+const lookup: ClientTool = {
+  name: 'lookup_study',
+  description: 'Find a study by its accession number',
+  parameters: {
+    type: 'object',
+    properties: { accession: { type: 'string', description: 'Accession number' } },
+    required: ['accession'],
+  },
+  timeoutMs: 10_000, // this one gives up sooner
+  execute: async (args, context) => {
+    const res = await fetch(`/api/studies/${args.accession}`, { signal: context?.signal });
+    return await res.text();
+  },
+};
+```
+
+The limit covers the handler only. A tool with `permission` waits for the end-user's approval first, and that wait is not counted: in the chat the approval card waits until it is answered, and in a voice call an unanswered card is declined after 25 seconds by its own timer. The handler's limit starts once the call is approved. A `permission` callback is not timed either.
 
 ---
 
@@ -981,6 +1011,7 @@ const { error: chatError } = useT2VChat({ systemPrompt: '...' });
 | `model` | `string` | No | Server default | LLM model to use |
 | `reasoningEffort` | `'low' \| 'medium' \| 'high'` | No | The model's default | Reasoning effort sent with `model`. Set it only for a model whose `listModels()` entry lists it. |
 | `requestTimeout` | `number` | No | `30000` | HTTP request timeout in ms. Does not apply to SSE streams after connection. |
+| `toolTimeoutMs` | `number` | No | `30000` | How long a client tool's handler may run before the call is answered with an error result. A tool's own `timeoutMs` overrides it; `0` or `Infinity` means no limit. See [Time limit](#time-limit). |
 | `anonymousAutoStart` | `boolean` | No | `true` | When nobody is signed in, try to start a guest session the first time a call needs one (sending, uploading, transcribing, listing models, `warmUp()`, voice). It succeeds only where your key allows guests; a refusal emits `anonymousUnavailable`. Set `false` to require sign-in. |
 | `debug` | `boolean` | No | `false` | Log streaming events, tool calls, history and state changes to the console. |
 

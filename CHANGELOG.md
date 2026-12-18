@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A time limit on client tool handlers.** A handler that never settles (a stalled request, a dialog nobody answers) no longer holds the turn, or a voice reply, open forever. After 30 s the call is answered with an error result, `{"error":"Tool \"name\" timed out after 30 s"}`, the same shape as a thrown error, and the turn goes on. Set a tool's own limit with `timeoutMs` on its definition, or every tool's with `T2VConfig.toolTimeoutMs`; `0` or `Infinity` turns it off. A wait for the end-user's approval is not counted: the limit starts when the handler does.
+- **An abort signal for handlers.** A handler is called with a second, optional argument, `{ signal }` (`ToolCallContext`), aborted when the call times out. A result returned after that is ignored and never sent. Handlers written as `(args) => ...` are unchanged.
+- `DEFAULT_TOOL_TIMEOUT_MS` and the `ToolCallContext` type are exported.
+
+### Changed
+
+- **A faster first message.** A new chat session used to send the session request, then the tools, then the skills, one after another. The tools and skills now go in parallel with the session request, and a list the engine already holds on that same session for the same end-user is not sent again (after "New chat" without a server delete, or on a voice call started after a chat). A changed list, a different end-user, or a session that was deleted or lost is always sent.
+- `t2v.skills.register([])` sends nothing while no skills have been registered for the signed-in end-user: the engine merges what it is sent, so an empty list there changes nothing. An empty list after a non-empty one is still sent.
+- `createSession()` waits for a `DELETE` from `clearSession()` still in flight, so it can no longer delete the session that replaces it.
+
 ## [0.30.0] - 2026-12-17
 
 ### Added
