@@ -4,7 +4,7 @@
 
 ### Added
 
-- **A time limit on client tool handlers.** A handler that never settles (a stalled request, a dialog nobody answers) no longer holds the turn, or a voice reply, open forever. After 30 s the call is answered with an error result, `{"error":"Tool \"name\" timed out after 30 s"}`, the same shape as a thrown error, and the turn goes on. Set a tool's own limit with `timeoutMs` on its definition, or every tool's with `T2VConfig.toolTimeoutMs`; `0` or `Infinity` turns it off. A wait for the end-user's approval is not counted: the limit starts when the handler does.
+- **A time limit on client tool handlers.** A handler that never settles (a stalled request, a dialog nobody answers) no longer holds the turn, or a voice reply, open forever. After 60 s the call is answered with an error result, `{"error":"Tool \"name\" timed out after 60 s"}`, the same shape as a thrown error, and the turn goes on. Set a tool's own limit with `timeoutMs` on its definition, or every tool's with `T2VConfig.toolTimeoutMs`; `0` or `Infinity` turns it off. A wait for the end-user's approval is not counted: the limit starts when the handler does.
 - **An abort signal for handlers.** A handler is called with a second, optional argument, `{ signal }` (`ToolCallContext`), aborted when the call times out. A result returned after that is ignored and never sent. Handlers written as `(args) => ...` are unchanged.
 - `DEFAULT_TOOL_TIMEOUT_MS` and the `ToolCallContext` type are exported.
 

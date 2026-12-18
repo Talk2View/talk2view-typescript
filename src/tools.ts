@@ -19,7 +19,7 @@ import type {
 } from './types.js';
 
 /** A tool handler's time limit when neither the tool nor the config sets one. */
-export const DEFAULT_TOOL_TIMEOUT_MS = 30_000;
+export const DEFAULT_TOOL_TIMEOUT_MS = 60_000;
 
 /** The longest delay `setTimeout` takes; a longer one would fire at once. */
 const MAX_TIMER_MS = 2_147_483_647;
@@ -258,7 +258,7 @@ export class T2VTools {
    * Returns the result string, or an error JSON string if the tool is unknown,
    * its arguments are invalid, its handler throws, or its handler runs past
    * its time limit (the tool's `timeoutMs`, else `T2VConfig.toolTimeoutMs`,
-   * else 30 s). On a time-out the handler's `signal` is aborted and whatever
+   * else 60 s). On a time-out the handler's `signal` is aborted and whatever
    * it returns later is ignored.
    */
   async executeToolCall(

@@ -814,7 +814,7 @@ const myTool: ClientTool = {
 | `parameters.properties` | `Record<string, { type, description }>` | Yes | Argument definitions |
 | `parameters.required` | `string[]` | No | Required argument names |
 | `return_direct` | `boolean` | No | Skip AI post-processing (default: `false`) |
-| `timeoutMs` | `number` | No | How long `execute` may run before the call is answered with an error (default: `T2VConfig.toolTimeoutMs`, 30000). `0` or `Infinity` means no limit. Kept on the client, never sent to the engine. |
+| `timeoutMs` | `number` | No | How long `execute` may run before the call is answered with an error (default: `T2VConfig.toolTimeoutMs`, 60000). `0` or `Infinity` means no limit. Kept on the client, never sent to the engine. |
 | `execute` | `(args, context?) => Promise<string>` | Yes* | Local execution handler. `context.signal` aborts when the call times out. |
 
 *`execute` is required on `ClientTool`. If using `ClientToolSchema` with `t2v.tools.handle()`, provide the handler separately.
@@ -850,7 +850,7 @@ The `execute` function receives the AI's arguments as a `Record<string, unknown>
 
 ### Time limit
 
-A handler that never settles (a request that stalls, a dialog nobody answers) would hold the turn, or a voice reply, open forever. So each call has a time limit: 30 seconds unless the tool's `timeoutMs` or `T2VConfig.toolTimeoutMs` says otherwise, and `0` or `Infinity` turns it off. When it runs out, the agent gets `{"error":"Tool \"name\" timed out after 30 s"}` as an error result, the same shape as a thrown error, and the turn goes on.
+A handler that never settles (a request that stalls, a dialog nobody answers) would hold the turn, or a voice reply, open forever. So each call has a time limit: 60 seconds unless the tool's `timeoutMs` or `T2VConfig.toolTimeoutMs` says otherwise, and `0` or `Infinity` turns it off. When it runs out, the agent gets `{"error":"Tool \"name\" timed out after 60 s"}` as an error result, the same shape as a thrown error, and the turn goes on.
 
 The handler's second argument carries an `AbortSignal` that is aborted at that moment (its `reason` is a `TimeoutError` `DOMException`). Whatever the handler returns afterwards is ignored and never sent, so use the signal to stop the work:
 
@@ -1011,7 +1011,7 @@ const { error: chatError } = useT2VChat({ systemPrompt: '...' });
 | `model` | `string` | No | Server default | LLM model to use |
 | `reasoningEffort` | `'low' \| 'medium' \| 'high'` | No | The model's default | Reasoning effort sent with `model`. Set it only for a model whose `listModels()` entry lists it. |
 | `requestTimeout` | `number` | No | `30000` | HTTP request timeout in ms. Does not apply to SSE streams after connection. |
-| `toolTimeoutMs` | `number` | No | `30000` | How long a client tool's handler may run before the call is answered with an error result. A tool's own `timeoutMs` overrides it; `0` or `Infinity` means no limit. See [Time limit](#time-limit). |
+| `toolTimeoutMs` | `number` | No | `60000` | How long a client tool's handler may run before the call is answered with an error result. A tool's own `timeoutMs` overrides it; `0` or `Infinity` means no limit. See [Time limit](#time-limit). |
 | `anonymousAutoStart` | `boolean` | No | `true` | When nobody is signed in, try to start a guest session the first time a call needs one (sending, uploading, transcribing, listing models, `warmUp()`, voice). It succeeds only where your key allows guests; a refusal emits `anonymousUnavailable`. Set `false` to require sign-in. |
 | `debug` | `boolean` | No | `false` | Log streaming events, tool calls, history and state changes to the console. |
 

@@ -53,19 +53,19 @@ afterEach(() => {
 });
 
 describe('a tool handler that never settles', () => {
-  it('is answered with an error result after 30 s by default, and its signal is aborted', async () => {
+  it('is answered with an error result after 60 s by default, and its signal is aborted', async () => {
     const h = controlled();
     const tools = await setup(tool(h.handler));
     let outcome: { result: string; isError: boolean } | undefined;
     void tools.executeToolCall('slow_tool', {}).then((o) => (outcome = o));
 
-    await vi.advanceTimersByTimeAsync(29_999);
+    await vi.advanceTimersByTimeAsync(59_999);
     expect(outcome).toBeUndefined();
     expect(h.seen.context?.signal.aborted).toBe(false);
 
     await vi.advanceTimersByTimeAsync(1);
     expect(outcome).toEqual({
-      result: JSON.stringify({ error: 'Tool "slow_tool" timed out after 30 s' }),
+      result: JSON.stringify({ error: 'Tool "slow_tool" timed out after 60 s' }),
       isError: true,
     });
     expect(h.seen.context?.signal.aborted).toBe(true);
@@ -76,10 +76,10 @@ describe('a tool handler that never settles', () => {
     const h = controlled();
     const tools = await setup(tool(h.handler));
     const pending = tools.executeToolCall('slow_tool', {});
-    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     h.resolve('too late');
     await vi.advanceTimersByTimeAsync(0);
-    expect(JSON.parse((await pending).result)).toEqual({ error: 'Tool "slow_tool" timed out after 30 s' });
+    expect(JSON.parse((await pending).result)).toEqual({ error: 'Tool "slow_tool" timed out after 60 s' });
   });
 
   it("uses the tool's own timeoutMs over the default", async () => {
@@ -211,7 +211,7 @@ describe('in a chat turn', () => {
     const done = (async () => {
       for await (const e of session.sendMessage('go')) events.push(e);
     })();
-    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     await done;
     h.resolve('late');
     await vi.advanceTimersByTimeAsync(0);
@@ -220,7 +220,7 @@ describe('in a chat turn', () => {
     expect(resumes).toHaveLength(1);
     expect(resumes[0]![1]).toEqual({
       tool_call_id: 'call_1',
-      result: JSON.stringify({ error: 'Tool "slow_tool" timed out after 30 s' }),
+      result: JSON.stringify({ error: 'Tool "slow_tool" timed out after 60 s' }),
       is_error: true,
     });
     expect(events.at(-1)?.type).toBe('done');
