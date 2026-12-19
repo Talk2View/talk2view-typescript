@@ -31,6 +31,13 @@ export interface T2VConfig {
    * the session is not sent. Defaults to true.
    */
   anonymousAutoStart?: boolean;
+  /**
+   * How long a client tool's handler may run, in milliseconds, before the call
+   * is answered with an error result (`{"error":"Tool \"name\" timed out after 60 s"}`)
+   * so the turn goes on. A tool's own `timeoutMs` overrides it. `0` or
+   * `Infinity` means no limit. Defaults to 60000 (60 s).
+   */
+  toolTimeoutMs?: number;
 }
 
 // ── Auth ──
@@ -382,9 +389,31 @@ export interface ClientToolSchema {
    * - callback: programmatic per-call decision (like Claude Agent SDK's can_use_tool)
    */
   permission?: boolean | ToolPermissionCallback;
+  /**
+   * How long the handler may run, in milliseconds, before the call is answered
+   * with an error result and the handler's `signal` is aborted. Overrides
+   * `T2VConfig.toolTimeoutMs` (60 s by default). `0` or `Infinity` means no
+   * limit. The limit starts when the handler starts: a wait for the end-user's
+   * approval is not counted. Kept on the client; never sent to the engine.
+   */
+  timeoutMs?: number;
 }
 
-export type ToolHandler = (args: Record<string, unknown>) => Promise<string>;
+/** What a tool handler is given besides its arguments. */
+export interface ToolCallContext {
+  /**
+   * Aborted when the call runs out of time. A result the handler returns after
+   * that is ignored, so stop the work it was doing: pass the signal to `fetch`,
+   * close a dialog it opened.
+   */
+  signal: AbortSignal;
+}
+
+/**
+ * Runs a client tool. The second argument is optional to accept, so a handler
+ * written as `(args) => ...` keeps working.
+ */
+export type ToolHandler = (args: Record<string, unknown>, context?: ToolCallContext) => Promise<string>;
 
 export interface ClientTool extends ClientToolSchema {
   execute: ToolHandler;

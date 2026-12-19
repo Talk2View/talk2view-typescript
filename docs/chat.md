@@ -132,8 +132,8 @@ function SignOut() {
 ## Props
 
 Both components also accept everything `T2VConfig` accepts (`baseUrl`, `model`,
-`reasoningEffort`, `debug`, `requestTimeout`, `anonymousAutoStart`) except
-`partnerKey`, which they take directly.
+`reasoningEffort`, `debug`, `requestTimeout`, `anonymousAutoStart`,
+`toolTimeoutMs`) except `partnerKey`, which they take directly.
 
 | Prop | Default | What it does |
 |---|---|---|
