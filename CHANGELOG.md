@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-22
+
 ### Fixed
 
 - **No failed tool registration on every signed-out page load.** `<Talk2View tools>` and the assistant-ui runtime (`useTalk2ViewRuntime`, `useTalk2ViewRuntimeForClient`) used to send the tool list to the engine as soon as they mounted. The engine registers tools per end-user, so for a visitor nobody had signed in as yet it always answered 401. That was one wasted request per signed-out page load, and a 401 in the network log. Now, while nobody is signed in, they keep the tools and their handlers in the client and send nothing. The tools go out with the session started for whoever arrives: an account that signs in, the guest a first message starts, or the guest a voice call starts. Guests have the site's tools exactly as before. Someone already signed in, an account or a returning guest, still has the list sent on mount. A direct `t2v.tools.register()` call is unchanged.
