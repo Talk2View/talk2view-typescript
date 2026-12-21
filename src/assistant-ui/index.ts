@@ -206,7 +206,12 @@ export function useTalk2ViewRuntimeForClient(
     if (schemas.length === 0) return;
     if (registered.current?.t2v !== t2v || registered.current.key !== schemaKey) {
       registered.current = { t2v, key: schemaKey };
-      t2v.tools.register(schemas).catch(() => {});
+      // Nobody signed in: hold them and send nothing. The engine registers
+      // tools per end-user, so it could only refuse (401), on every page load
+      // of every signed-out visitor. The session started for whoever signs in,
+      // or for the guest a first message starts, sends them; so does a call.
+      if (t2v.auth.getUser()?.id) t2v.tools.register(schemas).catch(() => {});
+      else t2v.tools.keep(schemas);
     }
     // Handlers AFTER register(). These schemas carry no `execute`, and
     // register() used to rebuild the handler map from what it was given, so

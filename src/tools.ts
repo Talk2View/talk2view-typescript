@@ -181,6 +181,18 @@ export class T2VTools {
    * .handle() works whichever way round the two calls come.
    */
   async register(tools: (ClientToolSchema | ClientTool)[]): Promise<RegisterToolsResponse> {
+    this.keep(tools);
+    return this.send(this.schemas);
+  }
+
+  /**
+   * @internal Hold the tools, their handlers and their settings in this client
+   * without sending them to the engine. The next session sends them:
+   * `createSession()`, or a voice call starting. The chat components use this
+   * while nobody is signed in, when the engine (which registers tools per
+   * end-user) could only refuse the request.
+   */
+  keep(tools: (ClientToolSchema | ClientTool)[]): void {
     const schemasToRegister: ClientToolSchema[] = [];
     const nextHandlers = new Map<string, ToolHandler>();
     const nextPermissions = new Map<string, boolean | ToolPermissionCallback>();
@@ -229,8 +241,6 @@ export class T2VTools {
     this.permissions = nextPermissions;
     this.timeouts = nextTimeouts;
     this.schemas = schemasToRegister;
-
-    return this.send(schemasToRegister);
   }
 
   /**

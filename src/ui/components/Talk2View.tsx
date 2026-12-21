@@ -81,7 +81,12 @@ function InnerProvider({
       const { execute: _execute, ...schema } = tool as ClientTool;
       return schema as ClientToolSchema;
     });
-    t2v.tools.register(schemas).catch(() => {});
+    // Nobody signed in: hold them and send nothing. The engine registers tools
+    // per end-user, so it could only refuse (401), on every page load of every
+    // signed-out visitor. The session started for whoever signs in, or for the
+    // guest a first message starts, sends them; so does a call.
+    if (t2v.auth.getUser()?.id) t2v.tools.register(schemas).catch(() => {});
+    else t2v.tools.keep(schemas);
     for (const tool of tools) {
       if ('execute' in tool && tool.execute) {
         t2v.tools.handle(tool.name, tool.execute);

@@ -23,11 +23,6 @@ const test = base.extend<{ mocks: MockControls }>({
     // Dismiss any unexpected dialogs (e.g. alert from show_notification)
     page.on('dialog', (dialog) => dialog.accept());
 
-    // Arm the tool-registration waiter BEFORE navigation — the Talk2View
-    // provider registers tools in a mount-time effect, so the request fires
-    // before login completes.
-    const toolsRegistered = page.waitForResponse('**/v1/tools/register');
-
     await page.goto('/');
 
     // Log in
@@ -35,11 +30,10 @@ const test = base.extend<{ mocks: MockControls }>({
     await page.fill('#t2v-password', 'password');
     await page.click('button:has-text("Sign in")');
 
-    // Wait for chat panel ready
+    // Wait for chat panel ready. Nobody was signed in on page load, so the
+    // provider only held the tools; the session the first message starts
+    // sends them, and waits for that before the message goes out.
     await expect(page.getByText('How can I help you?')).toBeVisible();
-
-    // Ensure tools are registered before the first sendMessage
-    await toolsRegistered;
 
     await use(mocks);
   },
