@@ -837,7 +837,7 @@ const myTool: ClientTool = {
 | `parameters.required` | `string[]` | No | Required argument names |
 | `return_direct` | `boolean` | No | Skip AI post-processing (default: `false`) |
 | `timeoutMs` | `number` | No | How long `execute` may run before the call is answered with an error (default: `T2VConfig.toolTimeoutMs`, 60000). `0` or `Infinity` means no limit. Kept on the client, never sent to the engine. |
-| `execute` | `(args, context?) => Promise<string>` | Yes* | Local execution handler. `context.signal` aborts when the call times out. |
+| `execute` | `(args, context?) => Promise<string>` | Yes* | Local execution handler. `context.signal` aborts when the call times out or the end-user stops the turn. |
 
 *`execute` is required on `ClientTool`. If using `ClientToolSchema` with `t2v.tools.handle()`, provide the handler separately.
 
@@ -874,7 +874,9 @@ The `execute` function receives the AI's arguments as a `Record<string, unknown>
 
 A handler that never settles (a request that stalls, a dialog nobody answers) would hold the turn, or a voice reply, open forever. So each call has a time limit: 60 seconds unless the tool's `timeoutMs` or `T2VConfig.toolTimeoutMs` says otherwise, and `0` or `Infinity` turns it off. When it runs out, the agent gets `{"error":"Tool \"name\" timed out after 60 s"}` as an error result, the same shape as a thrown error, and the turn goes on.
 
-The handler's second argument carries an `AbortSignal` that is aborted at that moment (its `reason` is a `TimeoutError` `DOMException`). Whatever the handler returns afterwards is ignored and never sent, so use the signal to stop the work:
+The handler's second argument carries an `AbortSignal` that is aborted at that moment (its `reason` is a `TimeoutError` `DOMException`). Whatever the handler returns afterwards is ignored and never sent, so use the signal to stop the work.
+
+The same signal aborts when the end-user stops the turn (the chat's Stop button, `t2v.stop()`, or a `signal` passed to a session's `sendMessage`), with an `AbortError` `DOMException` as its `reason`. The call settles at once as cancelled, and nothing is sent to the engine: the turn is over.
 
 ```typescript
 const lookup: ClientTool = {
@@ -897,7 +899,7 @@ The limit covers the handler only. A tool with `permission` waits for the end-us
 
 ### Progress
 
-A handler that takes a while can tell the end-user how far it has got with `context.progress(update)`. The chat shows the latest update on the tool's running row until the call settles; updates sent after that are ignored. `t2v.on('toolProgress', ({ toolName, callId, progress }) => ...)` reports the same updates, and `progress: null` once when the call settles.
+A handler that takes a while can tell the end-user how far it has got with `context.progress(update)`. The chat shows the latest update on the tool's running row; updates sent after the call settles are ignored. Every client tool has a running row while its handler runs, whether or not it asked the end-user first. Once the call settles, the row keeps its last update (the bar stops at the final time) until the turn moves on, so a `return_direct` tool's streamed `text` stays on screen until the answer arrives. `t2v.on('toolProgress', ({ toolName, callId, progress }) => ...)` reports the same updates, and `progress: null` once when the call settles.
 
 ```typescript
 execute: async (args, context) => {

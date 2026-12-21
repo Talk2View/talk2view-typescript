@@ -176,7 +176,7 @@ export class T2VSession {
     switch (decision.action) {
       case 'once':
       case 'always': {
-        const outcome = await this.tools.executeToolCall(toolName, execArgs);
+        const outcome = await this.tools.executeToolCall(toolName, execArgs, signal);
         result = outcome.result;
         isError = outcome.isError;
         break;
@@ -189,6 +189,8 @@ export class T2VSession {
     }
 
     yield { type: 'approval_result', toolName, decision: decision.action };
+    // Stopped while the tool ran: the turn is over, and its result goes nowhere.
+    if (signal?.aborted) return;
     yield* this.resumeToolCall(toolCallId, result, isError, signal, turn);
   }
 
@@ -262,7 +264,9 @@ export class T2VSession {
                 arguments: execArgs,
               };
 
-              const { result, isError } = await this.tools.executeToolCall(tool_name, execArgs);
+              const { result, isError } = await this.tools.executeToolCall(tool_name, execArgs, signal);
+              // Stopped while the tool ran: the turn is over, and its result goes nowhere.
+              if (signal?.aborted) return;
               yield* this.resumeToolCall(tool_call_id, result, isError, signal, turn);
               return;
             }

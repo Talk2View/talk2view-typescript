@@ -50,6 +50,15 @@ function seconds(ms: number): string {
   return `${Number((ms / 1000).toFixed(2))} s`;
 }
 
+/** A call the end-user stopped: the reason its handler's signal aborts with, and its result. */
+function cancelled(toolName: string): { reason: DOMException; outcome: { result: string; isError: boolean } } {
+  const message = `Tool "${toolName}" was cancelled`;
+  return {
+    reason: new DOMException(message, 'AbortError'),
+    outcome: { result: JSON.stringify({ error: message }), isError: true },
+  };
+}
+
 /** A thrown value as the message the agent gets. */
 function errorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -280,10 +289,16 @@ export class T2VTools {
    * its time limit (the tool's `timeoutMs`, else `T2VConfig.toolTimeoutMs`,
    * else 60 s). On a time-out the handler's `signal` is aborted and whatever
    * it returns later is ignored.
+   *
+   * `signal` is the turn's: when it aborts (the end-user pressed Stop) the
+   * handler's `signal` is aborted too and the call settles at once with a
+   * cancelled error result, the same shape as a time-out. Already aborted, the
+   * handler is not run.
    */
   async executeToolCall(
     toolName: string,
     args: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<{ result: string; isError: boolean }> {
     const handler = this.handlers.get(toolName);
 
@@ -304,6 +319,8 @@ export class T2VTools {
       };
     }
 
+    if (signal?.aborted) return cancelled(toolName).outcome;
+
     const callId = ++this.nextCallId;
     let settled = false;
     const progress = (update: ToolProgress): void => {
@@ -311,7 +328,7 @@ export class T2VTools {
       this.notify({ toolName, callId, progress: update });
     };
     try {
-      return await this.runHandler(toolName, handler, cleanArgs, progress);
+      return await this.runHandler(toolName, handler, cleanArgs, progress, signal);
     } finally {
       settled = true;
       this.notify({ toolName, callId, progress: null });
@@ -332,6 +349,7 @@ export class T2VTools {
     handler: ToolHandler,
     cleanArgs: Record<string, unknown>,
     progress: (update: ToolProgress) => void,
+    turnSignal: AbortSignal | undefined,
   ): Promise<{ result: string; isError: boolean }> {
     const controller = new AbortController();
     // A handler that throws synchronously is caught here as well.
@@ -345,22 +363,45 @@ export class T2VTools {
         (err: unknown) => ({ result: JSON.stringify({ error: errorMessage(err) }), isError: true }),
       );
 
-    const limit = effectiveLimit(this.timeouts.get(toolName), this.defaultTimeoutMs);
-    if (limit === null) return run;
+    // What ends the call early: its time limit, and the turn being stopped.
+    const ends: Promise<{ result: string; isError: boolean }>[] = [];
 
+    const limit = effectiveLimit(this.timeouts.get(toolName), this.defaultTimeoutMs);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = new Promise<{ result: string; isError: boolean }>((resolve) => {
-      timer = setTimeout(() => {
-        const message = `Tool "${toolName}" timed out after ${seconds(limit)}`;
-        controller.abort(new DOMException(message, 'TimeoutError'));
-        resolve({ result: JSON.stringify({ error: message }), isError: true });
-      }, limit);
-    });
+    if (limit !== null) {
+      ends.push(
+        new Promise((resolve) => {
+          timer = setTimeout(() => {
+            const message = `Tool "${toolName}" timed out after ${seconds(limit)}`;
+            controller.abort(new DOMException(message, 'TimeoutError'));
+            resolve({ result: JSON.stringify({ error: message }), isError: true });
+          }, limit);
+        }),
+      );
+    }
+
+    let onStop: (() => void) | undefined;
+    if (turnSignal) {
+      ends.push(
+        new Promise((resolve) => {
+          onStop = () => {
+            const { reason, outcome } = cancelled(toolName);
+            controller.abort(reason);
+            resolve(outcome);
+          };
+          turnSignal.addEventListener('abort', onStop, { once: true });
+        }),
+      );
+    }
+
+    if (ends.length === 0) return run;
     try {
-      // First to settle wins: a result that arrives after the time-out is dropped.
-      return await Promise.race([run, timedOut]);
+      // First to settle wins: a result that arrives after the time-out, or
+      // after Stop, is dropped.
+      return await Promise.race([run, ...ends]);
     } finally {
       clearTimeout(timer);
+      if (onStop) turnSignal?.removeEventListener('abort', onStop);
     }
   }
 

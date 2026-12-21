@@ -422,14 +422,15 @@ export interface ClientToolSchema {
 /** What a tool handler is given besides its arguments. */
 export interface ToolCallContext {
   /**
-   * Aborted when the call runs out of time. A result the handler returns after
-   * that is ignored, so stop the work it was doing: pass the signal to `fetch`,
-   * close a dialog it opened.
+   * Aborted when the call runs out of time, or when the end-user stops the
+   * turn. A result the handler returns after that is ignored, so stop the work
+   * it was doing: pass the signal to `fetch`, close a dialog it opened.
    */
   signal: AbortSignal;
   /**
    * Report how far a long-running call has got. The chat UI shows the latest
-   * update until the call settles. Updates sent after that are ignored.
+   * update on the call's row, and keeps the last one once the call settles
+   * until the turn moves on. Updates sent after the call settles are ignored.
    */
   progress: (update: ToolProgress) => void;
 }

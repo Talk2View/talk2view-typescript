@@ -209,7 +209,7 @@ describe('T2VSession HITL — approval_required event', () => {
     const events = await collectEvents(session.sendMessage('modify'));
 
     // Should have called executeToolCall with the updated args
-    expect(executeMock).toHaveBeenCalledWith('modify_tool', { x: 99 });
+    expect(executeMock).toHaveBeenCalledWith('modify_tool', { x: 99 }, undefined);
 
     // tool_call event should show the updated args
     const toolCall = events.find((e) => e.type === 'tool_call');
@@ -259,7 +259,7 @@ describe('T2VSession.respondToApproval', () => {
     );
 
     // Should have executed with original args
-    expect(executeMock).toHaveBeenCalledWith('send_email', { to: 'a@b.com' });
+    expect(executeMock).toHaveBeenCalledWith('send_email', { to: 'a@b.com' }, undefined);
 
     const types = events.map((e) => e.type);
     expect(types).toContain('approval_result');
@@ -288,7 +288,7 @@ describe('T2VSession.respondToApproval', () => {
     );
 
     // Should have executed with updated args, not original
-    expect(executeMock).toHaveBeenCalledWith('send_email', { to: 'corrected@b.com' });
+    expect(executeMock).toHaveBeenCalledWith('send_email', { to: 'corrected@b.com' }, undefined);
   });
 
   it('always: executes tool and resumes (same as once at session level)', async () => {
@@ -305,7 +305,7 @@ describe('T2VSession.respondToApproval', () => {
     );
 
     // Should have executed with original args
-    expect(executeMock).toHaveBeenCalledWith('send_email', { to: 'a@b.com' });
+    expect(executeMock).toHaveBeenCalledWith('send_email', { to: 'a@b.com' }, undefined);
 
     const approvalResult = events.find((e) => e.type === 'approval_result')!;
     expect(approvalResult).toEqual({ type: 'approval_result', toolName: 'send_email', decision: 'always' });

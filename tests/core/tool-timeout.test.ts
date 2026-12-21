@@ -180,6 +180,61 @@ describe('a tool handler that settles in time', () => {
   });
 });
 
+describe("a tool handler whose turn is stopped", () => {
+  const cancelledResult = {
+    result: JSON.stringify({ error: 'Tool "slow_tool" was cancelled' }),
+    isError: true,
+  };
+
+  it('settles at once as cancelled, and its signal is aborted', async () => {
+    const h = controlled();
+    const tools = await setup(tool(h.handler));
+    const turn = new AbortController();
+    let outcome: { result: string; isError: boolean } | undefined;
+    void tools.executeToolCall('slow_tool', {}, turn.signal).then((o) => (outcome = o));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.seen.context?.signal.aborted).toBe(false);
+
+    turn.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome).toEqual(cancelledResult);
+    expect(h.seen.context?.signal.aborted).toBe(true);
+    expect((h.seen.context?.signal.reason as DOMException).name).toBe('AbortError');
+
+    // A result that arrives afterwards is ignored.
+    h.resolve('too late');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome).toEqual(cancelledResult);
+  });
+
+  it('is cancelled with the time limit off as well', async () => {
+    const h = controlled();
+    const tools = await setup(tool(h.handler, { timeoutMs: 0 }));
+    const turn = new AbortController();
+    const pending = tools.executeToolCall('slow_tool', {}, turn.signal);
+    await vi.advanceTimersByTimeAsync(0);
+    turn.abort();
+    expect(await pending).toEqual(cancelledResult);
+  });
+
+  it('is not run at all when the turn was stopped before it started', async () => {
+    const h = controlled();
+    const tools = await setup(tool(h.handler));
+    const turn = new AbortController();
+    turn.abort();
+    expect(await tools.executeToolCall('slow_tool', {}, turn.signal)).toEqual(cancelledResult);
+    expect(h.handler).not.toHaveBeenCalled();
+  });
+
+  it('a call that settles first leaves no listener on the turn', async () => {
+    const tools = await setup(tool(async () => 'ok'));
+    const turn = new AbortController();
+    const remove = vi.spyOn(turn.signal, 'removeEventListener');
+    expect(await tools.executeToolCall('slow_tool', {}, turn.signal)).toEqual({ result: 'ok', isError: false });
+    expect(remove).toHaveBeenCalledWith('abort', expect.any(Function));
+  });
+});
+
 describe('in a chat turn', () => {
   const chunk = (extra: Partial<ChatCompletionChunk>): ChatCompletionChunk => ({
     id: 'c',

@@ -200,8 +200,13 @@ describe('what a consumer pays for the entry points they use', () => {
       expect(core.modules.has('dist/voice-elevenlabs.js')).toBe(false);
       expect(core.lazyModules.has('dist/voice-elevenlabs.js')).toBe(true);
 
-      // Raw fence: 46.5 KB against the 46.30 KB measured on 2026-12-22.
-      // Re-based that day from 46.2 KB (45.96 measured) for client-tool
+      // Raw fence: 47.4 KB against the 47.18 KB measured on 2026-12-22.
+      // Re-based that day from 46.5 KB (46.30 measured) for the review fixes
+      // to client-tool progress: a tool run without approval is a running
+      // step until the turn moves on, and Stop cancels its handler (the
+      // turn's signal raced against the handler, the cancelled result).
+      // Before that, 46.5 KB against the 46.30 KB measured on 2026-12-22,
+      // re-based that day from 46.2 KB (45.96 measured) for client-tool
       // progress: the per-call id, the settle-and-drop wrapper and the
       // `toolProgress` event.
       // Re-based that day from 44.8 KB (44.53 measured on 2026-12-18) for
@@ -212,10 +217,13 @@ describe('what a consumer pays for the entry points they use', () => {
       // Re-based on 2026-12-07 from 40.5 KB (40.15 measured on 2026-11-14) for the
       // retired-model fallback and its review fixes, on the same rule as the
       // gzip fence below.
-      expect(core.rawKB).toBeLessThan(46.5);
-      // Fence, not a budget: 14.45 KB gzip against the 14.38 KB measured on
-      // 2026-12-22, re-based that day from 14.3 KB (14.26 measured) for
-      // client-tool progress. Before that, 14.3 KB gzip against the 14.26 KB
+      expect(core.rawKB).toBeLessThan(47.4);
+      // Fence, not a budget: 14.78 KB gzip against the 14.71 KB measured on
+      // 2026-12-22, re-based that day from 14.45 KB (14.39 measured) for the
+      // review fixes to client-tool progress (the running step and Stop
+      // cancelling the handler, as above). Before that, 14.45 KB gzip against
+      // the 14.38 KB measured on 2026-12-22, re-based that day from 14.3 KB
+      // (14.26 measured) for client-tool progress. Before that, 14.3 KB gzip against the 14.26 KB
       // measured that day, re-based from 13.87 KB for completionsStream().
       // Before that, 13.87 KB gzip against the 13.84 KB measured on
       // 2026-12-18, which leaves 0.03 KB. Re-based that day from 13.06 KB
@@ -239,7 +247,7 @@ describe('what a consumer pays for the entry points they use', () => {
       // the fence then, with a date, rather than widening it by reflex. The `t2v.voice` facade (~1.6 KB gzip) is in
       // core; the voice controller and the voice libraries stay lazy chunks
       // (asserted above).
-      expect(core.gzipKB).toBeLessThan(14.45);
+      expect(core.gzipKB).toBeLessThan(14.78);
     },
     120_000,
   );

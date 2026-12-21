@@ -8,7 +8,9 @@
  *  - running — an activity row: what the host says the agent is doing
  *    (`describeToolActivity`) and how long it has been at it; when the tool
  *    reports progress (`context.progress`), its label instead, with the
- *    elapsed-time bar and any streamed text under the row;
+ *    elapsed-time bar and any streamed text under the row. Every client tool
+ *    has this row while its handler runs, asked-for or not, and keeps it, with
+ *    its last report, until the turn moves on;
  *  - waiting on the end-user — the approval card: allow once, always allow, or
  *    deny with a reason, with the arguments editable first, and a warning above
  *    the buttons for a tool the host marks as changing the end-user's work;
@@ -134,7 +136,9 @@ function RunningCall({ toolName, args, argsText }: ToolCallMessagePartProps) {
   const seconds = useElapsedSeconds();
   // What the tool itself reports (`context.progress`) outranks the host's
   // description of the call. Without a report the row is exactly as before.
-  const progress = useToolProgress(toolProgress, toolName);
+  // After the call settles, its last report stays until the row stops running.
+  const reported = useToolProgress(toolProgress, toolName);
+  const progress = reported?.progress ?? null;
   const activity = behaviour.current.describeToolActivity?.(toolName, args) ?? null;
 
   return (
@@ -158,7 +162,7 @@ function RunningCall({ toolName, args, argsText }: ToolCallMessagePartProps) {
         </span>
         <span className="text-muted-foreground text-xs tabular-nums">{seconds}s</span>
       </CollapsibleTrigger>
-      {progress ? <ToolProgressView progress={progress} /> : null}
+      {progress ? <ToolProgressView progress={progress} settledAt={reported?.settledAt ?? null} /> : null}
       <ToolFallbackContent>
         <ToolFallbackArgs argsText={prettyArgs(args, argsText)} />
       </ToolFallbackContent>

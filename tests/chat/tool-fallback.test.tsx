@@ -282,17 +282,188 @@ describe('a tool call that is still running', () => {
     expect(document.querySelector('.t2v-tool-progress')).toBeNull();
   });
 
-  it("the row clears when the call's null arrives and ignores a null from another callId", async () => {
+  it("keeps a settled call's last report, frozen, and ignores a null from another callId", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const t2v = await running(describing);
-    await report(t2v, { stage: 'reading', label: 'Reading the scan' }, 7);
+    await report(
+      t2v,
+      { stage: 'reading', label: 'Reading the scan', startedAt: Date.now() - 190_000, expectedSeconds: 150 },
+      7,
+    );
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('150');
 
-    // An earlier call of the same tool settling must not wipe this one.
+    // An earlier call of the same tool settling must not touch this one.
     await report(t2v, null, 6);
     expect(screen.getByText('Reading the scan')).toBeTruthy();
 
+    // This call settles: the row keeps its report until the turn moves on,
+    // and the bar stops where the call ended.
     await report(t2v, null, 7);
+    expect(screen.getByText('Reading the scan')).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    // 200 s would be past 1.3 times the estimate; frozen at 190 s it is not.
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('150');
+    expect(screen.queryByText('Taking longer than usual')).toBeNull();
+    expect(screen.getByText('3:10 / ~2:30')).toBeTruthy();
+
+    // A newer call of the tool replaces it with its first report.
+    await report(t2v, { stage: 'writing', label: 'Writing it up' }, 8);
     expect(screen.queryByText('Reading the scan')).toBeNull();
-    expect(screen.getByText('Inserting 240 characters')).toBeTruthy();
+    expect(screen.getByText('Writing it up')).toBeTruthy();
+  });
+});
+
+describe('a client tool the SDK runs without asking', () => {
+  /**
+   * The main case: a tool with no `permission`, so the SDK emits `tool_call`
+   * and runs the handler itself. Staged with a scripted stream that yields the
+   * `tool_call`, then waits (the handler runs; its result goes to the engine)
+   * before the answer arrives.
+   */
+  const release: (() => void)[] = [];
+  afterEach(() => {
+    release.splice(0).forEach((fn) => fn());
+  });
+
+  function gate() {
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    release.push(open);
+    return { opened, open };
+  }
+
+  const emit = async (t2v: Talk2View, callId: number, progress: ToolProgress | null, toolName = 'read_scan') => {
+    await act(async () => {
+      (
+        t2v as unknown as { emitter: { emit: (e: string, p: unknown) => void } }
+      ).emitter.emit('toolProgress', { toolName, callId, progress });
+    });
+  };
+
+  async function start(t2v: Talk2View) {
+    render(<Talk2ViewChat client={t2v} />);
+    await screen.findByRole('heading', { name: /how can i help/i });
+    await act(async () => {
+      void t2v.sendMessage('read it').catch(() => {});
+      await Promise.resolve();
+    });
+  }
+
+  it('shows its progress while it runs, and keeps the streamed text until the answer arrives', async () => {
+    const t2v = newClient();
+    const answer = gate();
+    vi.spyOn(t2v, 'chat' as never).mockImplementation((() =>
+      (async function* () {
+        yield toolCall('read_scan', 'call-1');
+        await answer.opened;
+        yield { type: 'text', content: 'Final answer' } as ChatEvent;
+        yield done();
+      })()) as never);
+    await start(t2v);
+
+    const row = await waitFor(() => {
+      const el = document.querySelector('.t2v-tool-activity');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await emit(t2v, 1, { stage: 'writing', label: 'Writing the report', text: '**Findings** so far' });
+    expect(screen.getByText('Writing the report')).toBeTruthy();
+    await waitFor(() => expect(row.querySelector('strong')?.textContent).toBe('Findings'));
+
+    // The handler settles; its result is on its way to the engine. The row,
+    // and the text the tool streamed into it, stay.
+    await emit(t2v, 1, null);
+    expect(document.querySelector('.t2v-tool-activity')).toBe(row);
+    expect(screen.getByText('Writing the report')).toBeTruthy();
+    expect(row.querySelector('strong')?.textContent).toBe('Findings');
+
+    // The answer starts arriving: the row becomes the finished one.
+    await act(async () => {
+      answer.open();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(document.querySelector('.t2v-tool-activity')).toBeNull());
+    expect(screen.getByText('Final answer')).toBeTruthy();
+    expect(screen.queryByText('Writing the report')).toBeNull();
+    expect(screen.getByText(/1 tool call/i)).toBeTruthy();
+  });
+
+  it("a later call of the same tool does not show the earlier call's report", async () => {
+    const t2v = newClient();
+    const second = gate();
+    const answer = gate();
+    vi.spyOn(t2v, 'chat' as never).mockImplementation((() =>
+      (async function* () {
+        yield toolCall('read_scan', 'call-1');
+        await second.opened;
+        yield toolCall('read_scan', 'call-2');
+        await answer.opened;
+        yield done();
+      })()) as never);
+    await start(t2v);
+
+    await waitFor(() => expect(document.querySelector('.t2v-tool-activity')).not.toBeNull());
+    await emit(t2v, 1, { stage: 'reading', label: 'Reading the first scan' });
+    await emit(t2v, 1, null);
+    expect(screen.getByText('Reading the first scan')).toBeTruthy();
+
+    await act(async () => {
+      second.open();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(screen.queryByText('Reading the first scan')).toBeNull());
+    expect(document.querySelectorAll('.t2v-tool-activity')).toHaveLength(1);
+    expect(screen.getByText('Working…')).toBeTruthy();
+
+    await act(async () => {
+      answer.open();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(document.querySelector('.t2v-tool-activity')).toBeNull());
+  });
+
+  it('an approved tool keeps its row the same way', async () => {
+    const t2v = newClient();
+    const ran = gate();
+    const answer = gate();
+    scripted(t2v, [[approvalRequired('read_scan', 'call-1')]]);
+    vi.spyOn(t2v, 'respondToApproval' as never).mockImplementation((() =>
+      (async function* () {
+        await ran.opened;
+        yield { type: 'approval_result', toolName: 'read_scan', decision: 'once' } as ChatEvent;
+        await answer.opened;
+        yield { type: 'text', content: 'Final answer' } as ChatEvent;
+        yield done();
+      })()) as never);
+    await mount(t2v, {});
+    await screen.findByRole('button', { name: 'Allow once' });
+    await act(async () => {
+      void t2v.approveToolCall({ action: 'once' });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(document.querySelector('.t2v-tool-activity')).not.toBeNull());
+    await emit(t2v, 1, { stage: 'writing', label: 'Writing the report', text: 'Draft' });
+    await emit(t2v, 1, null);
+    await act(async () => {
+      ran.open();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    // The decision is reported once the tool has run; the row stays.
+    expect(document.querySelector('.t2v-tool-activity')).not.toBeNull();
+    expect(screen.getByText('Draft')).toBeTruthy();
+
+    await act(async () => {
+      answer.open();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(document.querySelector('.t2v-tool-activity')).toBeNull());
+    expect(screen.getByText('Final answer')).toBeTruthy();
+    expect(screen.queryByText('Draft')).toBeNull();
   });
 });
 
@@ -321,19 +492,32 @@ describe('the tool progress store', () => {
 
     const update = { stage: 's', label: 'Scanning' };
     client.emit({ toolName: 'scan', callId: 1, progress: update });
-    expect(store.get('scan')).toBe(update);
+    expect(store.get('scan')).toEqual({ callId: 1, progress: update, settledAt: null });
     expect(store.get('other')).toBeNull();
     expect(a).toHaveBeenCalledTimes(1);
     expect(b).not.toHaveBeenCalled();
 
     // A null for another call changes nothing and wakes nobody.
     client.emit({ toolName: 'scan', callId: 2, progress: null });
-    expect(store.get('scan')).toBe(update);
+    expect(store.get('scan')?.settledAt).toBeNull();
     expect(a).toHaveBeenCalledTimes(1);
 
+    // The call's own null marks it settled and keeps its last report.
     client.emit({ toolName: 'scan', callId: 1, progress: null });
-    expect(store.get('scan')).toBeNull();
+    expect(store.get('scan')).toMatchObject({ callId: 1, progress: update, settledAt: expect.any(Number) });
     expect(a).toHaveBeenCalledTimes(2);
+    client.emit({ toolName: 'scan', callId: 1, progress: null });
+    expect(a).toHaveBeenCalledTimes(2);
+
+    // Its row has stopped running: the entry goes. Only a settled entry, only for its call.
+    store.release('scan', 2);
+    expect(store.get('scan')).not.toBeNull();
+    store.release('scan', 1);
+    expect(store.get('scan')).toBeNull();
+    expect(a).toHaveBeenCalledTimes(3);
+    client.emit({ toolName: 'scan', callId: 3, progress: update });
+    store.release('scan', 3);
+    expect(store.get('scan')?.callId).toBe(3);
 
     off();
     expect(client.size()).toBe(0);
