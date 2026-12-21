@@ -427,6 +427,24 @@ export interface ToolCallContext {
    * close a dialog it opened.
    */
   signal: AbortSignal;
+  /**
+   * Report how far a long-running call has got. The chat UI shows the latest
+   * update until the call settles. Updates sent after that are ignored.
+   */
+  progress: (update: ToolProgress) => void;
+}
+
+/** What a running client tool tells the user about its work. */
+export interface ToolProgress {
+  /** A short machine-readable name for the current step. */
+  stage: string;
+  /** What to show the user for this step. */
+  label: string;
+  detail?: string;
+  /** When the work started, in epoch milliseconds. */
+  startedAt?: number;
+  expectedSeconds?: number;
+  text?: string;
 }
 
 /**
@@ -649,6 +667,8 @@ export interface T2VEventMap {
   threadIdChange: [string | null];
   alwaysAllowedChange: [ReadonlySet<string>];
   demoLimitReached: [];
+  /** A client tool reported progress; `progress: null` means the call has settled. */
+  toolProgress: [{ toolName: string; callId: number; progress: ToolProgress | null }];
   /** Anonymous sign-in was refused (partner setting, daily anonymous cap, or captcha). */
   anonymousUnavailable: [reason: string];
   /** A lost chat session was replaced; the turn was resent on the new one. */

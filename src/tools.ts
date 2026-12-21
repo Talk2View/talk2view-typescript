@@ -16,6 +16,7 @@ import type {
   RegisterToolsResponse,
   ToolHandler,
   ToolPermissionCallback,
+  ToolProgress,
 } from './types.js';
 
 /** A tool handler's time limit when neither the tool nor the config sets one. */
@@ -29,6 +30,12 @@ export interface T2VToolsOptions {
   scope?: () => RegistrationScope;
   /** `T2VConfig.toolTimeoutMs`. */
   defaultTimeoutMs?: number;
+  /**
+   * Called with what a handler reports through `context.progress`, and once
+   * with `progress: null` when the call settles (resolved, thrown or timed
+   * out). `callId` numbers the calls, so concurrent calls of one tool stay apart.
+   */
+  onProgress?: (event: { toolName: string; callId: number; progress: ToolProgress | null }) => void;
 }
 
 /** A limit in ms, or null for none: `0`, a negative number, `Infinity` or past what a timer can hold. */
@@ -87,6 +94,8 @@ export class T2VTools {
   private readonly sent = new SentRegistration();
   private readonly scope: () => RegistrationScope;
   private readonly defaultTimeoutMs: number;
+  private readonly onProgress?: T2VToolsOptions['onProgress'];
+  private nextCallId = 0;
 
   constructor(
     private readonly client: T2VClient,
@@ -94,6 +103,7 @@ export class T2VTools {
   ) {
     this.scope = options.scope ?? (() => ({ userId: null, sessionId: null }));
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS;
+    this.onProgress = options.onProgress;
   }
 
   /**
@@ -294,10 +304,30 @@ export class T2VTools {
       };
     }
 
+    const callId = ++this.nextCallId;
+    let settled = false;
+    const progress = (update: ToolProgress): void => {
+      if (settled) return;
+      this.onProgress?.({ toolName, callId, progress: update });
+    };
+    try {
+      return await this.runHandler(toolName, handler, cleanArgs, progress);
+    } finally {
+      settled = true;
+      this.onProgress?.({ toolName, callId, progress: null });
+    }
+  }
+
+  private async runHandler(
+    toolName: string,
+    handler: ToolHandler,
+    cleanArgs: Record<string, unknown>,
+    progress: (update: ToolProgress) => void,
+  ): Promise<{ result: string; isError: boolean }> {
     const controller = new AbortController();
     // A handler that throws synchronously is caught here as well.
     const run = Promise.resolve()
-      .then(() => handler(cleanArgs, { signal: controller.signal }))
+      .then(() => handler(cleanArgs, { signal: controller.signal, progress }))
       .then(
         (raw: unknown) => ({
           result: typeof raw === 'string' ? raw : JSON.stringify(raw) ?? '',

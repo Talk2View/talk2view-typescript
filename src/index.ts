@@ -213,7 +213,11 @@ export class Talk2View {
       userId: this.auth.getUser?.()?.id ?? null,
       sessionId: this.currentSession?.id ?? null,
     });
-    this.tools = new T2VTools(this.client, { scope, defaultTimeoutMs: config.toolTimeoutMs });
+    this.tools = new T2VTools(this.client, {
+      scope,
+      defaultTimeoutMs: config.toolTimeoutMs,
+      onProgress: (event) => this.emitter.emit('toolProgress', event),
+    });
     this.skills = new T2VSkills(this.client, scope);
 
     // Seed the tracked identity from any session already restored at construction
@@ -1632,6 +1636,7 @@ export type {
   ClientToolSchema,
   ToolHandler,
   ToolCallContext,
+  ToolProgress,
   TokenResponse,
   SignupOutcome,
   ToolCallInterrupt,

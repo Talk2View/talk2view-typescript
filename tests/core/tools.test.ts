@@ -561,3 +561,131 @@ describe('the README quick start, end to end', () => {
     expect(reply).toBe('It is 10:00.');
   });
 });
+
+describe('tool progress', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const tool = (name: string, execute: ClientTool['execute'], timeoutMs?: number): ClientTool => ({
+    name,
+    description: name,
+    parameters: { type: 'object', properties: {} },
+    execute,
+    timeoutMs,
+  });
+
+  type Event = { toolName: string; callId: number; progress: unknown };
+
+  async function setup(tools: ClientTool[]) {
+    const events: Event[] = [];
+    const t = new T2VTools(makeFakeClient(tools), { onProgress: (e) => events.push(e) });
+    await t.register(tools);
+    return { t, events };
+  }
+
+  it("a handler's progress updates reach onProgress with its tool name and call id", async () => {
+    const { t, events } = await setup([
+      tool('scan', async (_a, ctx) => {
+        ctx?.progress({ stage: 'load', label: 'Loading', expectedSeconds: 30 });
+        return 'done';
+      }),
+    ]);
+    await t.executeToolCall('scan', {});
+    expect(events[0]).toEqual({
+      toolName: 'scan',
+      callId: expect.any(Number),
+      progress: { stage: 'load', label: 'Loading', expectedSeconds: 30 },
+    });
+  });
+
+  it('onProgress gets null when the call settles', async () => {
+    vi.useFakeTimers();
+    const { t, events } = await setup([
+      tool('ok', async () => 'fine'),
+      tool('boom', async () => {
+        throw new Error('bad');
+      }),
+      tool('slow', () => new Promise<string>(() => {}), 1000),
+    ]);
+    await t.executeToolCall('ok', {});
+    await t.executeToolCall('boom', {});
+    const slow = t.executeToolCall('slow', {});
+    await vi.advanceTimersByTimeAsync(1000);
+    await slow;
+    expect(events.map((e) => [e.toolName, e.progress])).toEqual([
+      ['ok', null],
+      ['boom', null],
+      ['slow', null],
+    ]);
+  });
+
+  it('progress after the call settles is dropped', async () => {
+    vi.useFakeTimers();
+    let late: (() => void) | undefined;
+    const { t, events } = await setup([
+      tool(
+        'slow',
+        (_a, ctx) =>
+          new Promise<string>(() => {
+            late = () => ctx?.progress({ stage: 's', label: 'late' });
+          }),
+        1000,
+      ),
+    ]);
+    const run = t.executeToolCall('slow', {});
+    await vi.advanceTimersByTimeAsync(1000);
+    await run;
+    late?.();
+    expect(events).toHaveLength(1);
+    expect(events[0].progress).toBeNull();
+  });
+
+  it('two concurrent calls of one tool get different callIds and each settles with its own null', async () => {
+    const releases: Array<() => void> = [];
+    const { t, events } = await setup([
+      tool(
+        'scan',
+        (_a, ctx) =>
+          new Promise<string>((resolve) => {
+            ctx?.progress({ stage: 'a', label: 'A' });
+            releases.push(() => resolve('x'));
+          }),
+      ),
+    ]);
+    const a = t.executeToolCall('scan', {});
+    const b = t.executeToolCall('scan', {});
+    await Promise.resolve();
+    await Promise.resolve();
+    releases[1]();
+    await b;
+    releases[0]();
+    await a;
+    const ids = events.filter((e) => e.progress !== null).map((e) => e.callId);
+    expect(new Set(ids).size).toBe(2);
+    const nulls = events.filter((e) => e.progress === null).map((e) => e.callId);
+    expect(nulls).toEqual([ids[1], ids[0]]);
+  });
+
+  it('a handler that ignores the context still runs', async () => {
+    const { t, events } = await setup([tool('plain', async (args) => `got ${JSON.stringify(args)}`)]);
+    const out = await t.executeToolCall('plain', {});
+    expect(out).toEqual({ result: 'got {}', isError: false });
+    expect(events).toHaveLength(1);
+  });
+
+  it('the client emits toolProgress', async () => {
+    const t2v = new Talk2View({ partnerKey: 'pk_live_x', baseUrl: 'https://engine.test' });
+    const seen: unknown[] = [];
+    t2v.on('toolProgress', (e) => seen.push(e));
+    t2v.tools.handle('scan', async (_a, ctx) => {
+      ctx?.progress({ stage: 's', label: 'L' });
+      return 'ok';
+    });
+    await t2v.tools.executeToolCall('scan', {});
+    expect(seen).toEqual([
+      { toolName: 'scan', callId: expect.any(Number), progress: { stage: 's', label: 'L' } },
+      { toolName: 'scan', callId: expect.any(Number), progress: null },
+    ]);
+  });
+});
