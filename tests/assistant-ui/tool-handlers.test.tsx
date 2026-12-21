@@ -20,8 +20,9 @@ vi.mock('../../src/client', () => ({
     streamRequest: vi.fn(),
   }; }),
 }));
+const auth = vi.hoisted(() => ({ user: null as { id: string } | null }));
 vi.mock('../../src/auth', () => ({
-  T2VAuth: vi.fn().mockImplementation(function () { return { onAuthStateChange: vi.fn(), getUser: vi.fn().mockReturnValue(null) }; }),
+  T2VAuth: vi.fn().mockImplementation(function () { return { onAuthStateChange: vi.fn(), getUser: vi.fn(() => auth.user) }; }),
 }));
 
 import { Talk2View } from '../../src/index';
@@ -43,12 +44,18 @@ function Host({ t2v }: { t2v: Talk2View }) {
 }
 
 describe('client tool handlers', () => {
-  it('survive registration when the effect runs once, as in a production build', async () => {
+  // Signed in, the runtime sends the list with register(); signed out it only
+  // holds it with keep(). The handlers must survive either way.
+  it.each([
+    ['signed in', { id: 'u1' }, 'register'],
+    ['signed out', null, 'keep'],
+  ] as const)('survive registration when the effect runs once, as in a production build (%s)', async (_, user, method) => {
+    auth.user = user;
     const t2v = new Talk2View({ partnerKey: 'pk_test_x' });
-    const register = vi.spyOn(t2v.tools, 'register');
+    const hold = vi.spyOn(t2v.tools, method);
     // No <StrictMode>: its second effect run is what hid this in development.
     render(<Host t2v={t2v} />);
-    await waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(hold).toHaveBeenCalledTimes(1));
 
     expect(t2v.tools.hasHandler('get_time')).toBe(true);
     await expect(t2v.tools.executeToolCall('get_time', {})).resolves.toMatchObject({

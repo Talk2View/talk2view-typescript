@@ -21,13 +21,17 @@ import {
 vi.mock('../../src/client', () => ({
   T2VClient: vi.fn().mockImplementation(function () { return { request: vi.fn(), streamRequest: vi.fn() }; }),
 }));
+// Who is signed in when the runtime mounts. Most tests run as a signed-in
+// end-user; the signed-out ones set it to null.
+const auth = vi.hoisted(() => ({ user: { id: 'u1' } as { id: string } | null }));
 vi.mock('../../src/auth', () => ({
-  T2VAuth: vi.fn().mockImplementation(function () { return { onAuthStateChange: vi.fn(), getUser: vi.fn().mockReturnValue(null) }; }),
+  T2VAuth: vi.fn().mockImplementation(function () { return { onAuthStateChange: vi.fn(), getUser: vi.fn(() => auth.user) }; }),
 }));
 vi.mock('../../src/tools', () => ({
   T2VTools: vi.fn().mockImplementation(function () { return {
     reRegister: vi.fn().mockResolvedValue(null),
     register: vi.fn().mockResolvedValue({ registered: [], count: 0 }),
+    keep: vi.fn(),
     handle: vi.fn(),
   }; }),
   stripNullArgs: (args: Record<string, unknown>) => args,
@@ -132,6 +136,7 @@ async function send(runtime: AssistantRuntime, content: string) {
 let t2v: Talk2View;
 beforeEach(() => {
   localStorage.clear();
+  auth.user = { id: 'u1' };
   t2v = new Talk2View({ partnerKey: 'pk_test', anonymousAutoStart: false });
 });
 
@@ -144,6 +149,19 @@ describe('the Talk2View runtime under assistant-ui primitives', () => {
     // Schemas only — the handler must not be sent to the engine.
     const [schemas] = vi.mocked(t2v.tools.register).mock.calls[0]!;
     expect(schemas[0]).not.toHaveProperty('execute');
+  });
+
+  it('holds the tools without sending them while nobody is signed in', async () => {
+    // The engine registers tools per end-user: a signed-out visitor's
+    // registration could only be refused. The session started for whoever
+    // arrives sends them (createSession, a voice call).
+    auth.user = null;
+    t2v = new Talk2View({ partnerKey: 'pk_test', anonymousAutoStart: false });
+    mount(t2v);
+    await waitFor(() => expect(t2v.tools.keep).toHaveBeenCalledTimes(1));
+    expect(t2v.tools.keep).toHaveBeenCalledWith([expect.objectContaining({ name: 'get_time' })]);
+    expect(t2v.tools.register).not.toHaveBeenCalled();
+    expect(t2v.tools.handle).toHaveBeenCalledWith('get_time', expect.any(Function));
   });
 
   it('streams a reply into the thread and settles', async () => {

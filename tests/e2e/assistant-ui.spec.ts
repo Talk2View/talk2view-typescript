@@ -56,14 +56,11 @@ const test = base.extend<{ mocks: MockControls }>({
     page.on('dialog', (dialog) => dialog.accept());
 
     // Talk2View.chat() auto-starts an anonymous session on the first message
-    // (this example renders no login form), and the runtime registers tools
-    // in a mount-time effect — arm the waiter before navigation so it can't
-    // race the first sendMessage.
-    const toolsRegistered = page.waitForResponse('**/v1/tools/register');
-
+    // (this example renders no login form). Nobody is signed in on page load,
+    // so the runtime only holds the tools then; the session the first message
+    // starts sends them, and waits for that before the message goes out.
     await page.goto('/');
     await expect(page.getByPlaceholder('Send a message...')).toBeVisible();
-    await toolsRegistered;
 
     await use(mocks);
   },

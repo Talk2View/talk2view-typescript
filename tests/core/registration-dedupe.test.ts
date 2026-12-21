@@ -258,3 +258,40 @@ describe('a voice call', () => {
     expect(toolPosts()).toBe(1);
   });
 });
+
+describe('tools held while nobody is signed in', () => {
+  // The chat components hold a signed-out visitor's tools with keep() and send
+  // nothing: the engine registers tools per end-user, so it could only refuse.
+  // Whoever arrives next (a guest, or an account) gets them from the session.
+  async function signedOutPage(): Promise<Talk2View> {
+    h.user = null;
+    const t2v = new Talk2View({ partnerKey: 'pk_test', baseUrl: 'http://localhost' });
+    t2v.tools.keep([{ ...TOOL, execute: async () => 'zoomed' }]);
+    return t2v;
+  }
+
+  it('sends nothing on page load', async () => {
+    await signedOutPage();
+    expect(toolPosts()).toBe(0);
+  });
+
+  it("go out with the guest's first chat session, and their handlers run", async () => {
+    const t2v = await signedOutPage();
+    h.user = { id: 'guest-1' }; // the guest a first message starts
+    await t2v.createSession();
+    expect(toolPosts()).toBe(1);
+    expect(posts('/v1/tools/register')[0]!.body).toEqual({ tools: [expect.objectContaining({ name: 'zoom_in' })] });
+    await expect(t2v.tools.executeToolCall('zoom_in', {})).resolves.toMatchObject({ result: 'zoomed', isError: false });
+  });
+
+  it("go out for the guest a voice call starts", async () => {
+    const t2v = await signedOutPage();
+    vi.spyOn(t2v, 'ensureSession').mockImplementation(async () => {
+      h.user = { id: 'guest-1' };
+      return true;
+    });
+    await expect(voiceDeps(t2v).ensureSession()).resolves.toBe(true);
+    expect(toolPosts()).toBe(1);
+    expect(posts('/v1/tools/register')[0]!.body).toEqual({ tools: [expect.objectContaining({ name: 'zoom_in' })] });
+  });
+});
