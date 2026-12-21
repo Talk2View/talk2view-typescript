@@ -44,7 +44,7 @@
 import { T2VAuth } from './auth.js';
 import { T2VClient } from './client.js';
 import { ATTACHMENT_TYPES_LABEL, isAllowedAttachmentType } from './constants.js';
-import { REASONING_EFFORT_RESET_MESSAGE, SESSION_EXPIRED_MESSAGE, T2VError } from './errors.js';
+import { CompletionStreamError, NetworkError, REASONING_EFFORT_RESET_MESSAGE, SESSION_EXPIRED_MESSAGE, T2VError } from './errors.js';
 import { TypedEventEmitter } from './event-emitter.js';
 import { turnChoice, type ModelChoice } from './model-choice.js';
 import { getIsAnonymous, hasValidTokens } from './storage.js';
@@ -52,7 +52,7 @@ import { T2VSession, buildUserContent } from './sessions.js';
 import { T2VSkills } from './skills.js';
 import { T2VTools, stripNullArgs } from './tools.js';
 import { T2VVoice } from './voice-facade.js';
-import type { AgentStatus, Attachment, AudioModelsResponse, ChatEvent, ChatMessage, ConversationSnapshot, CreateSessionResponse, DisplayMessage, HumanDecision, PartnerConfig, PendingApproval, Model, ModelsResponse, ModelSwitched, ReasoningEffort, T2VConfig, T2VEventMap, TranscriptionResponse } from './types.js';
+import type { AgentStatus, Attachment, AudioModelsResponse, ChatEvent, CompletionsBody, CompletionStreamEvent, ChatMessage, ConversationSnapshot, CreateSessionResponse, DisplayMessage, HumanDecision, PartnerConfig, PendingApproval, Model, ModelsResponse, ModelSwitched, ReasoningEffort, T2VConfig, T2VEventMap, TranscriptionResponse } from './types.js';
 
 /**
  * Refusals from POST /v1/auth/anonymous that only signing in — or Talk2View
@@ -745,18 +745,7 @@ export class Talk2View {
    * Send a direct completion request (e.g. MedGemma) routed through the engine.
    */
   async completions(
-    body: {
-      model: string;
-      /**
-       * Only for a model whose `reasoning_efforts` lists it. The engine ignores
-       * it for a model with no effort control and answers 400
-       * `reasoning_effort_not_supported` for a value the model does not list.
-       */
-      reasoning_effort?: ReasoningEffort;
-      messages: Array<{ role: string; content: unknown }>;
-      max_tokens?: number;
-      temperature?: number;
-    },
+    body: CompletionsBody,
     options?: { timeout?: number },
   ): Promise<unknown> {
     return this.client.request(
@@ -765,6 +754,101 @@ export class Talk2View {
       true,
       options?.timeout,
     );
+  }
+
+  /**
+   * Stream a direct model call. Yields `text` and `reasoning` deltas, then one
+   * `done` event.
+   *
+   * `timeout` (ms) bounds the whole stream, not just the connection. An abort
+   * from `signal` ends the iteration without a `done` event and throws the
+   * signal's reason. A failure after the stream opens throws a
+   * {@link CompletionStreamError}; a refusal before it opens (bad request,
+   * sign-in, gated model) throws as {@link completions} does.
+   */
+  async *completionsStream(
+    body: CompletionsBody,
+    options?: { signal?: AbortSignal; timeout?: number },
+  ): AsyncGenerator<CompletionStreamEvent> {
+    const signal = options?.signal;
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer =
+      options?.timeout !== undefined
+        ? setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, options.timeout)
+        : undefined;
+    const onCallerAbort = () => controller.abort();
+    if (signal?.aborted) controller.abort();
+    else signal?.addEventListener('abort', onCallerAbort);
+
+    let sawDone = false;
+    let sawFinish = false;
+    let model: string | null = null;
+    let finishReason: string | null = null;
+    try {
+      try {
+        for await (const chunk of this.client.streamRequest(
+          '/v1/completions',
+          { ...body, stream: true },
+          controller.signal,
+          () => {
+            sawDone = true;
+          },
+        )) {
+          const frame = chunk.error as
+            | { type?: string; message?: string; status?: number; request_id?: string }
+            | undefined;
+          if (frame) {
+            throw new CompletionStreamError(
+              frame.message ?? 'The model call failed',
+              frame.type ?? 'upstream_error',
+              frame.status ?? null,
+              frame.request_id,
+            );
+          }
+          if (chunk.model) model = chunk.model;
+          const choice = chunk.choices?.[0];
+          if (!choice) continue;
+          if (choice.delta?.reasoning_content) {
+            yield { type: 'reasoning', delta: choice.delta.reasoning_content };
+          }
+          if (choice.delta?.content) {
+            yield { type: 'text', delta: choice.delta.content };
+          }
+          if (choice.finish_reason) {
+            sawFinish = true;
+            finishReason = choice.finish_reason;
+          }
+        }
+      } catch (err) {
+        if (err instanceof CompletionStreamError) throw err;
+        if (signal?.aborted) throw signal.reason;
+        if (timedOut) {
+          throw new CompletionStreamError(`The model call timed out after ${options?.timeout}ms`, 'timeout');
+        }
+        // Refused before the stream opened: surface as the client throws today.
+        if (err instanceof T2VError && !(err instanceof NetworkError)) throw err;
+        throw new CompletionStreamError(
+          err instanceof Error ? err.message : 'The connection dropped',
+          'network',
+        );
+      }
+      if (signal?.aborted) throw signal.reason;
+      if (timedOut) {
+        throw new CompletionStreamError(`The model call timed out after ${options?.timeout}ms`, 'timeout');
+      }
+      if (!sawDone && !sawFinish) {
+        throw new CompletionStreamError('The connection dropped before the reply finished', 'network');
+      }
+      yield { type: 'done', model, finishReason };
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      signal?.removeEventListener('abort', onCallerAbort);
+      controller.abort();
+    }
   }
 
   /**
@@ -1511,7 +1595,7 @@ export { T2VSkills } from './skills.js';
 export { T2VTools, DEFAULT_TOOL_TIMEOUT_MS } from './tools.js';
 /** @internal Exported for typing `t2v.on(...)`. Not part of the supported surface. */
 export { TypedEventEmitter } from './event-emitter.js';
-export { T2VError, AuthenticationError, PartnerKeyError, SessionError, NetworkError, REASONING_EFFORT_RESET_MESSAGE } from './errors.js';
+export { T2VError, CompletionStreamError, AuthenticationError, PartnerKeyError, SessionError, NetworkError, REASONING_EFFORT_RESET_MESSAGE } from './errors.js';
 export { T2VVoice } from './voice-facade.js';
 /** @internal Exported for typing `t2v.voice`. Not part of the supported surface. */
 export type { T2VVoiceOptions, VoiceControllerLoader } from './voice-facade.js';
@@ -1553,6 +1637,8 @@ export type {
   ToolCallInterrupt,
   AgentStatus,
   ChatCompletionChunk,
+  CompletionsBody,
+  CompletionStreamEvent,
   RegisterToolsResponse,
   RegisterSkillsResponse,
   UserSkill,

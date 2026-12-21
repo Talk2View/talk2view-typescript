@@ -294,6 +294,26 @@ export interface ChatCompletionChunk {
   model_switched?: ModelSwitchedWire;
 }
 
+/** Body of a direct model call (`completions` / `completionsStream`). */
+export interface CompletionsBody {
+  model: string;
+  /**
+   * Only for a model whose `reasoning_efforts` lists it. The engine ignores
+   * it for a model with no effort control and answers 400
+   * `reasoning_effort_not_supported` for a value the model does not list.
+   */
+  reasoning_effort?: ReasoningEffort;
+  messages: Array<{ role: string; content: unknown }>;
+  max_tokens?: number;
+  temperature?: number;
+}
+
+/** One event of a streamed direct model call. */
+export type CompletionStreamEvent =
+  | { type: 'text'; delta: string }
+  | { type: 'reasoning'; delta: string }
+  | { type: 'done'; model: string | null; finishReason: string | null };
+
 // ── Chat Events (public API) ──
 
 export type ChatEvent =

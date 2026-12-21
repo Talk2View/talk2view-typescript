@@ -200,15 +200,19 @@ describe('what a consumer pays for the entry points they use', () => {
       expect(core.modules.has('dist/voice-elevenlabs.js')).toBe(false);
       expect(core.lazyModules.has('dist/voice-elevenlabs.js')).toBe(true);
 
-      // Raw fence: 44.8 KB against the 44.53 KB measured on 2026-12-18.
+      // Raw fence: 46.2 KB against the 45.96 KB measured on 2026-12-22.
+      // Re-based that day from 44.8 KB (44.53 measured on 2026-12-18) for
+      // completionsStream(): the streamed direct model call and its error type.
       // Re-based that day from 42.3 KB (42.0 measured on 2026-12-07) for the
       // client-tool time limit and the registration record that skips an
       // unchanged re-registration, on the same rule as the gzip fence below.
       // Re-based on 2026-12-07 from 40.5 KB (40.15 measured on 2026-11-14) for the
       // retired-model fallback and its review fixes, on the same rule as the
       // gzip fence below.
-      expect(core.rawKB).toBeLessThan(44.8);
-      // Fence, not a budget: 13.87 KB gzip against the 13.84 KB measured on
+      expect(core.rawKB).toBeLessThan(46.2);
+      // Fence, not a budget: 14.3 KB gzip against the 14.26 KB measured on
+      // 2026-12-22, re-based that day from 13.87 KB for completionsStream().
+      // Before that, 13.87 KB gzip against the 13.84 KB measured on
       // 2026-12-18, which leaves 0.03 KB. Re-based that day from 13.06 KB
       // (13.03 measured on 2026-12-07) for the client-tool time limit (a
       // per-tool `timeoutMs`, `toolTimeoutMs`, the handler's abort signal) and
@@ -230,7 +234,7 @@ describe('what a consumer pays for the entry points they use', () => {
       // the fence then, with a date, rather than widening it by reflex. The `t2v.voice` facade (~1.6 KB gzip) is in
       // core; the voice controller and the voice libraries stay lazy chunks
       // (asserted above).
-      expect(core.gzipKB).toBeLessThan(13.87);
+      expect(core.gzipKB).toBeLessThan(14.3);
     },
     120_000,
   );
