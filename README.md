@@ -743,6 +743,28 @@ It needs a signed-in end-user: for a guest the engine answers with a `T2VError`
 whose `type` is `sign_in_required`. One call asks for one reply, with
 `max_tokens` up to 16384.
 
+To show the reply as it is written, use `t2v.completionsStream()`. It takes the same body and yields `text` and `reasoning` deltas, then one `done` event. `timeout` (ms) bounds the whole stream, and `signal` ends it early:
+
+```typescript
+import { CompletionStreamError } from '@talk2view/sdk';
+
+const controller = new AbortController();
+try {
+  for await (const event of t2v.completionsStream(
+    { model: 'gemini-3.8-flash', messages: [{ role: 'user', content: 'Hello' }] },
+    { signal: controller.signal, timeout: 120_000 },
+  )) {
+    if (event.type === 'text') output += event.delta;
+    else if (event.type === 'done') console.log(event.finishReason);
+  }
+} catch (err) {
+  // A failure after the stream opens is a CompletionStreamError: errorType is
+  // the engine's error type, 'timeout' or 'network'.
+  if (err instanceof CompletionStreamError) console.error(err.errorType, err.status);
+  else throw err;
+}
+```
+
 #### `t2v.createSession()` / `t2v.getSession()`
 
 For advanced use cases where you need direct session control. `createSession()`
@@ -872,6 +894,21 @@ const lookup: ClientTool = {
 ```
 
 The limit covers the handler only. A tool with `permission` waits for the end-user's approval first, and that wait is not counted: in the chat the approval card waits until it is answered, and in a voice call an unanswered card is declined after 25 seconds by its own timer. The handler's limit starts once the call is approved. A `permission` callback is not timed either.
+
+### Progress
+
+A handler that takes a while can tell the end-user how far it has got with `context.progress(update)`. The chat shows the latest update on the tool's running row until the call settles; updates sent after that are ignored. `t2v.on('toolProgress', ({ toolName, callId, progress }) => ...)` reports the same updates, and `progress: null` once when the call settles.
+
+```typescript
+execute: async (args, context) => {
+  const startedAt = Date.now();
+  context?.progress({ stage: 'render', label: 'Rendering the report', startedAt, expectedSeconds: 90 });
+  const report = await renderReport(args);
+  return JSON.stringify(report);
+},
+```
+
+`label` is the text shown. `startedAt` (epoch ms) and `expectedSeconds` add a progress bar with the elapsed and expected time, and a note once the call runs well past it. `text` streams markdown into the row as it arrives. `stage` and `detail` are there for your own use.
 
 ---
 

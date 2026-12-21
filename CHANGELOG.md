@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-22
+
+### Added
+
+- **`t2v.completionsStream()`: streamed direct model calls.** An async generator that takes the same body as `completions()` and yields `{ type: 'text', delta }` and `{ type: 'reasoning', delta }` events as the model writes, then one `{ type: 'done', model, finishReason }`. A slow model, such as a self-hosted one, no longer leaves the call silent until the whole reply is ready. `timeout` (ms) bounds the whole stream, and `signal` ends it early. A failure after the stream opens throws a `CompletionStreamError`, whose `errorType` is the engine's error type, `'timeout'` or `'network'`, and whose `status` is the HTTP status when there is one. A refusal before the stream opens (a bad request, sign-in required, a gated model) throws as `completions()` does. `completions()` is unchanged.
+- **Progress from client tools.** A handler's second argument has a `progress(update)` function, `ToolCallContext.progress`, for work that takes a while. An update is `{ stage, label, detail?, startedAt?, expectedSeconds?, text? }`. Each one fires a `toolProgress` event, `t2v.on('toolProgress', ({ toolName, callId, progress }) => ...)`, and `progress: null` fires once when the call settles, however it ends. `callId` keeps concurrent calls of one tool apart. Updates sent after the call settles are dropped, and a listener that throws never fails the tool call. Handlers that ignore the argument are unchanged.
+- `CompletionsBody`, `CompletionStreamEvent`, `CompletionStreamError` and `ToolProgress` are exported.
+
+### Changed
+
+- **The packaged chat shows a running tool's progress.** While a client tool runs, its row shows the latest label (announced politely to screen readers), a progress bar with `m:ss / ~m:ss` when the tool gave `startedAt` and `expectedSeconds`, "Taking longer than usual" once it runs past 1.3 times the expected time, and any streamed `text` as markdown. A tool that reports nothing looks as before.
+
 ## [0.31.1] - 2026-12-22
 
 ### Fixed
