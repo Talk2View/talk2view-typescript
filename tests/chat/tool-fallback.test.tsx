@@ -205,16 +205,19 @@ describe('a tool call that is still running', () => {
 
   it('a running call shows the progress label instead of the activity text', async () => {
     const t2v = await running(describing);
-    await screen.findByText('Inserting 240 characters');
+    // The live region is on the row before any progress arrives: one created
+    // in the same commit as its first change is skipped by screen readers.
+    const region = await screen.findByText('Inserting 240 characters');
+    expect(region.getAttribute('aria-live')).toBe('polite');
 
     await report(t2v, { stage: 'reading', label: 'Reading the scan' });
 
-    expect(screen.getByText('Reading the scan')).toBeTruthy();
+    // The same element, now saying the stage.
+    expect(region.isConnected).toBe(true);
+    expect(region.textContent).toBe('Reading the scan');
     expect(screen.queryByText('Inserting 240 characters')).toBeNull();
     // The spinner and the seconds counter stay.
     expect(screen.getByText(/^\d+s$/)).toBeTruthy();
-    // A stage change is announced politely; nothing here interrupts.
-    expect(screen.getByText('Reading the scan').getAttribute('aria-live')).toBe('polite');
     // No expected duration, no bar.
     expect(screen.queryByRole('progressbar')).toBeNull();
   });
@@ -271,8 +274,10 @@ describe('a tool call that is still running', () => {
 
   it('without progress the row is unchanged', async () => {
     await running(describing);
+    // Looks and behaves as before; the label is a polite live region whose
+    // text never changes without progress, so nothing extra is announced.
     const label = await screen.findByText('Inserting 240 characters');
-    expect(label.hasAttribute('aria-live')).toBe(false);
+    expect(label.getAttribute('aria-live')).toBe('polite');
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(document.querySelector('.t2v-tool-progress')).toBeNull();
   });

@@ -145,9 +145,13 @@ function RunningCall({ toolName, args, argsText }: ToolCallMessagePartProps) {
           className="size-4 shrink-0 animate-spin [animation-duration:0.6s] motion-reduce:animate-none"
         />
         {/* A stage change is announced, politely; the label changes per stage,
-            not per token, so this stays quiet while text streams. */}
+            not per token, so this stays quiet while text streams. The region is
+            always there: one created in the same commit as its first change is
+            skipped by screen readers, and the first label is often the only one.
+            Without progress the text never changes mid-call, so nothing extra
+            is read. */}
         <span
-          aria-live={progress ? 'polite' : undefined}
+          aria-live="polite"
           className="shimmer motion-reduce:animate-none inline-block text-start leading-none"
         >
           {progress?.label || (activity ?? 'Working…')}
