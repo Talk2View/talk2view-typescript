@@ -674,6 +674,40 @@ describe('tool progress', () => {
     expect(events).toHaveLength(1);
   });
 
+  it('a throwing listener does not break the call or its result', async () => {
+    const tools = [
+      tool('scan', async (_a, ctx) => {
+        ctx?.progress({ stage: 's', label: 'L' });
+        return 'done';
+      }),
+    ];
+    const t = new T2VTools(makeFakeClient(tools), {
+      onProgress: () => {
+        throw new Error('listener bug');
+      },
+    });
+    await t.register(tools);
+    expect(await t.executeToolCall('scan', {})).toEqual({ result: 'done', isError: false });
+  });
+
+  it("a handler's error still surfaces when the listener throws on the null event", async () => {
+    const tools = [
+      tool('boom', async () => {
+        throw new Error('bad');
+      }),
+    ];
+    const t = new T2VTools(makeFakeClient(tools), {
+      onProgress: (e) => {
+        if (e.progress === null) throw new Error('listener bug');
+      },
+    });
+    await t.register(tools);
+    expect(await t.executeToolCall('boom', {})).toEqual({
+      result: JSON.stringify({ error: 'bad' }),
+      isError: true,
+    });
+  });
+
   it('the client emits toolProgress', async () => {
     const t2v = new Talk2View({ partnerKey: 'pk_live_x', baseUrl: 'https://engine.test' });
     const seen: unknown[] = [];

@@ -308,13 +308,22 @@ export class T2VTools {
     let settled = false;
     const progress = (update: ToolProgress): void => {
       if (settled) return;
-      this.onProgress?.({ toolName, callId, progress: update });
+      this.notify({ toolName, callId, progress: update });
     };
     try {
       return await this.runHandler(toolName, handler, cleanArgs, progress);
     } finally {
       settled = true;
-      this.onProgress?.({ toolName, callId, progress: null });
+      this.notify({ toolName, callId, progress: null });
+    }
+  }
+
+  /** Tell the listener, whose own failure must not become the tool's. */
+  private notify(event: { toolName: string; callId: number; progress: ToolProgress | null }): void {
+    try {
+      this.onProgress?.(event);
+    } catch {
+      // A progress listener is the host's UI; its bug is not a tool error.
     }
   }
 
