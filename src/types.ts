@@ -429,8 +429,9 @@ export interface ToolCallContext {
   signal: AbortSignal;
   /**
    * Report how far a long-running call has got. The chat UI shows the latest
-   * update on the call's row, and keeps the last one once the call settles
-   * until the turn moves on. Updates sent after the call settles are ignored.
+   * update on the call's row. A call that reported progress keeps its row,
+   * with the last update, after it settles until the turn moves on. Updates
+   * sent after the call settles are ignored.
    */
   progress: (update: ToolProgress) => void;
 }

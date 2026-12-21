@@ -1,8 +1,9 @@
 /**
  * A client tool the SDK runs on its own (no approval asked) is a running step
- * while its handler works, and stays one until the turn moves on: the chat
- * keeps the row, with what the tool reported, until the next event arrives.
- * Stop cancels the handler.
+ * while its handler works. One that reported no progress is used the moment
+ * its handler settles; one that reported progress stays running until the turn
+ * moves on, so the chat keeps the row, with what the tool reported, until the
+ * next event arrives. Stop cancels the handler.
  *
  * The real tools and sessions; only the network is faked.
  */
@@ -134,7 +135,36 @@ describe('a client tool the SDK runs without asking', () => {
     expect(t2v.isLoading).toBe(false);
   });
 
-  it('becomes used when the next event is another tool call', async () => {
+  it('one that reported no progress is used as soon as its handler settles', async () => {
+    const h = controlled();
+    const answer = gate();
+    streamRequest.mockImplementation(async function* (endpoint: string) {
+      if (endpoint.endsWith('/messages')) {
+        yield interrupt('read_scan', 'call_1');
+      } else {
+        await answer.opened;
+        yield text('Done');
+        yield stop();
+      }
+    });
+    const { t2v } = await client(h.handler);
+
+    const turn = t2v.sendMessage('read it');
+    await flush();
+    expect(steps(t2v)[0]!.status).toBe('running');
+
+    h.resolve('ok');
+    await flush();
+    // No further event yet: the engine is still thinking about the result.
+    expect(streamRequest.mock.calls.map(([e]) => e)).toContain('/v1/sessions/s1/resume');
+    expect(steps(t2v)[0]!.status).toBe('used');
+
+    answer.open();
+    await turn;
+    expect(steps(t2v)[0]!.status).toBe('used');
+  });
+
+  it('one that reported progress becomes used when the next event is another tool call', async () => {
     const first = controlled();
     let calls = 0;
     streamRequest.mockImplementation(async function* (endpoint: string) {
@@ -146,6 +176,7 @@ describe('a client tool the SDK runs without asking', () => {
 
     const turn = t2v.sendMessage('read it twice');
     await flush();
+    first.seen.context!.progress({ stage: 'reading', label: 'Reading' });
     first.resolve('one');
     await flush();
     expect(steps(t2v).map((s) => s.status)).toEqual(['used', 'running']);
@@ -155,7 +186,7 @@ describe('a client tool the SDK runs without asking', () => {
     expect(steps(t2v).map((s) => s.status)).toEqual(['used', 'used']);
   });
 
-  it('becomes used when the turn ends without another event, or with an error', async () => {
+  it('one that reported progress becomes used when the turn ends with an error', async () => {
     const h = controlled();
     streamRequest.mockImplementation(async function* (endpoint: string) {
       if (endpoint.endsWith('/messages')) yield interrupt('read_scan', 'call_1');
@@ -165,10 +196,58 @@ describe('a client tool the SDK runs without asking', () => {
 
     const turn = t2v.sendMessage('read it');
     await flush();
+    h.seen.context!.progress({ stage: 'reading', label: 'Reading' });
     h.resolve('done');
     await turn;
     expect(steps(t2v)[0]!.status).toBe('used');
     expect(t2v.error).toBe('Network failure');
+  });
+});
+
+describe('a client tool the end-user approved', () => {
+  async function approved(handler: ReturnType<typeof controlled>['handler']) {
+    const t2v = new Talk2View({ partnerKey: 'pk_test_123', baseUrl: 'http://localhost', anonymousAutoStart: false });
+    await t2v.tools.register([
+      {
+        name: 'read_scan',
+        description: 'Reads the scan',
+        parameters: { type: 'object', properties: {} },
+        permission: true,
+        execute: handler,
+      },
+    ]);
+    return t2v;
+  }
+
+  it('is used once it has run when it reported no progress, and stays running until the answer when it did', async () => {
+    for (const reports of [false, true]) {
+      const h = controlled();
+      const answer = gate();
+      streamRequest.mockReset();
+      streamRequest.mockImplementation(async function* (endpoint: string) {
+        if (endpoint.endsWith('/messages')) {
+          yield interrupt('read_scan', 'call_1');
+        } else {
+          await answer.opened;
+          yield text('Done');
+          yield stop();
+        }
+      });
+      const t2v = await approved(h.handler);
+      await t2v.sendMessage('read it');
+      const turn = t2v.approveToolCall({ action: 'once' });
+      await flush();
+      expect(steps(t2v)[0]!.status).toBe('running');
+
+      if (reports) h.seen.context!.progress({ stage: 'reading', label: 'Reading' });
+      h.resolve('ok');
+      await flush();
+      expect(steps(t2v)[0]!.status).toBe(reports ? 'running' : 'used');
+
+      answer.open();
+      await turn;
+      expect(steps(t2v)[0]!.status).toBe('used');
+    }
   });
 });
 

@@ -186,6 +186,8 @@ export class Talk2View {
   private _conversationEpoch = 0;
   /** Aborts the in-flight response stream when the user stops generation. */
   private _streamAbort: AbortController | null = null;
+  /** The turn being consumed hears here when a client tool it is running settles. */
+  private _onToolSettled: ((event: { toolName: string; reported: boolean }) => void) | null = null;
   /** True between stop() and stream teardown, so the abort isn't surfaced as an error. */
   private _stopped = false;
   private readonly emitter = new TypedEventEmitter<T2VEventMap>();
@@ -217,6 +219,7 @@ export class Talk2View {
       scope,
       defaultTimeoutMs: config.toolTimeoutMs,
       onProgress: (event) => this.emitter.emit('toolProgress', event),
+      onSettled: (event) => this._onToolSettled?.(event),
     });
     this.skills = new T2VSkills(this.client, scope);
 
@@ -1189,13 +1192,18 @@ export class Talk2View {
     let pendingAutoApproval: PendingApproval | null = null;
     let currentId = assistantId;
     let hadToolSinceLastText = false;
-    // A client tool the SDK runs itself stays `running` from its `tool_call`
-    // until the turn moves on: the next event (which arrives only once the
-    // handler has settled and its result has been sent), or the end of the turn
-    // however it ends. Its row keeps what the tool reported meanwhile, so a
-    // `return_direct` answer streamed into the row stays on screen until the
-    // final answer starts arriving, rather than vanishing in between.
+    // A client tool the SDK runs itself is `running` from its `tool_call`
+    // while its handler works. One that reported no progress is `used` the
+    // moment its handler settles. One that reported progress stays `running`
+    // until the turn moves on: the next event (which arrives only once its
+    // result has been sent), or the end of the turn however it ends. Its row
+    // keeps what the tool reported meanwhile, so a `return_direct` answer
+    // streamed into the row stays on screen until the final answer starts
+    // arriving, rather than vanishing in between.
     let ranStep: { id: string; index: number } | null = null;
+    // The tool whose call last settled having reported progress (the approval
+    // path: its `approval_result` follows straight after).
+    let reportedTool: string | null = null;
     const settleRanStep = () => {
       if (!ranStep) return;
       const { id, index } = ranStep;
@@ -1213,6 +1221,18 @@ export class Talk2View {
       });
       ranStep = { id: currentId, index };
     };
+    const onToolSettled = ({ toolName, reported }: { toolName: string; reported: boolean }) => {
+      if (epoch !== this._conversationEpoch) return;
+      if (reported) {
+        reportedTool = toolName;
+        return;
+      }
+      reportedTool = null;
+      if (ranStep && this._messages.find((m) => m.id === ranStep!.id)?.steps?.[ranStep.index]?.name === toolName) {
+        settleRanStep();
+      }
+    };
+    this._onToolSettled = onToolSettled;
 
     try {
       for await (const event of stream) {
@@ -1260,9 +1280,12 @@ export class Talk2View {
             return { paused: true, pendingAutoApproval: null, currentAssistantId: currentId };
           }
           case 'approval_result': {
-            // An allowed tool has just run (the SDK runs it before saying so):
-            // like a `tool_call`, its row stays running until the turn moves on.
+            // An allowed tool has just run (the SDK runs it before saying so).
+            // As for a `tool_call`: one that reported progress keeps its row
+            // running until the turn moves on; one that did not is used now.
             const allowed = event.decision !== 'deny';
+            const keep = allowed && reportedTool === event.toolName;
+            reportedTool = null;
             let running = -1;
             this.updateAssistantMessage(currentId, (m) => {
               const steps = m.steps ?? [];
@@ -1271,10 +1294,10 @@ export class Talk2View {
               }
               return {
                 ...m, steps: steps.map((s, i) =>
-                  s.name !== event.toolName || (allowed && i === running) ? s : { ...s, status: allowed ? ('used' as const) : ('denied' as const) }),
+                  s.name !== event.toolName || (keep && i === running) ? s : { ...s, status: allowed ? ('used' as const) : ('denied' as const) }),
               };
             });
-            if (allowed && running >= 0) ranStep = { id: currentId, index: running };
+            if (keep && running >= 0) ranStep = { id: currentId, index: running };
             hadToolSinceLastText = true;
             break;
           }
@@ -1304,6 +1327,7 @@ export class Talk2View {
         this.setError(this.reportRefusal(err) ?? (err instanceof Error ? err.message : String(err)));
       }
     } finally {
+      if (this._onToolSettled === onToolSettled) this._onToolSettled = null;
       // The turn is over (or paused, or stopped): nothing more will settle the row.
       if (epoch === this._conversationEpoch) settleRanStep();
     }

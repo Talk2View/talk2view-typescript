@@ -36,6 +36,12 @@ export interface T2VToolsOptions {
    * out). `callId` numbers the calls, so concurrent calls of one tool stay apart.
    */
   onProgress?: (event: { toolName: string; callId: number; progress: ToolProgress | null }) => void;
+  /**
+   * Called once when an `executeToolCall` returns, however it ended (after the
+   * `null` progress, for a call that ran), with whether its handler reported
+   * any progress while it ran.
+   */
+  onSettled?: (event: { toolName: string; reported: boolean }) => void;
 }
 
 /** A limit in ms, or null for none: `0`, a negative number, `Infinity` or past what a timer can hold. */
@@ -104,6 +110,7 @@ export class T2VTools {
   private readonly scope: () => RegistrationScope;
   private readonly defaultTimeoutMs: number;
   private readonly onProgress?: T2VToolsOptions['onProgress'];
+  private readonly onSettled?: T2VToolsOptions['onSettled'];
   private nextCallId = 0;
 
   constructor(
@@ -113,6 +120,7 @@ export class T2VTools {
     this.scope = options.scope ?? (() => ({ userId: null, sessionId: null }));
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS;
     this.onProgress = options.onProgress;
+    this.onSettled = options.onSettled;
   }
 
   /**
@@ -300,6 +308,26 @@ export class T2VTools {
     args: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<{ result: string; isError: boolean }> {
+    let reported = false;
+    try {
+      return await this.execute(toolName, args, signal, () => {
+        reported = true;
+      });
+    } finally {
+      try {
+        this.onSettled?.({ toolName, reported });
+      } catch {
+        // The listener is the client's bookkeeping; its bug is not a tool error.
+      }
+    }
+  }
+
+  private async execute(
+    toolName: string,
+    args: Record<string, unknown>,
+    signal: AbortSignal | undefined,
+    onReport: () => void,
+  ): Promise<{ result: string; isError: boolean }> {
     const handler = this.handlers.get(toolName);
 
     if (!handler) {
@@ -325,6 +353,7 @@ export class T2VTools {
     let settled = false;
     const progress = (update: ToolProgress): void => {
       if (settled) return;
+      onReport();
       this.notify({ toolName, callId, progress: update });
     };
     try {

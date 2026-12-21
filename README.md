@@ -876,7 +876,7 @@ A handler that never settles (a request that stalls, a dialog nobody answers) wo
 
 The handler's second argument carries an `AbortSignal` that is aborted at that moment (its `reason` is a `TimeoutError` `DOMException`). Whatever the handler returns afterwards is ignored and never sent, so use the signal to stop the work.
 
-The same signal aborts when the end-user stops the turn (the chat's Stop button, `t2v.stop()`, or a `signal` passed to a session's `sendMessage`), with an `AbortError` `DOMException` as its `reason`. The call settles at once as cancelled, and nothing is sent to the engine: the turn is over.
+The same signal aborts when the end-user stops the turn (the chat's Stop button, `t2v.stop()`, or a `signal` passed to a session's `sendMessage`), with an `AbortError` `DOMException` as its `reason`. The call settles at once as cancelled, and nothing is sent to the engine: the turn is over. A session stream you iterate yourself simply ends.
 
 ```typescript
 const lookup: ClientTool = {
@@ -899,7 +899,7 @@ The limit covers the handler only. A tool with `permission` waits for the end-us
 
 ### Progress
 
-A handler that takes a while can tell the end-user how far it has got with `context.progress(update)`. The chat shows the latest update on the tool's running row; updates sent after the call settles are ignored. Every client tool has a running row while its handler runs, whether or not it asked the end-user first. Once the call settles, the row keeps its last update (the bar stops at the final time) until the turn moves on, so a `return_direct` tool's streamed `text` stays on screen until the answer arrives. `t2v.on('toolProgress', ({ toolName, callId, progress }) => ...)` reports the same updates, and `progress: null` once when the call settles.
+A handler that takes a while can tell the end-user how far it has got with `context.progress(update)`. The chat shows the latest update on the tool's running row; updates sent after the call settles are ignored. Every client tool has a running row while its handler runs, whether or not it asked the end-user first. A call that reported nothing is finished as soon as its handler settles. A call that reported progress keeps its row after it settles, with its last update, the bar stopped at the final time and no spinner, until the turn moves on, so a `return_direct` tool's streamed `text` stays on screen until the answer arrives. `t2v.on('toolProgress', ({ toolName, callId, progress }) => ...)` reports the same updates, and `progress: null` once when the call settles.
 
 ```typescript
 execute: async (args, context) => {

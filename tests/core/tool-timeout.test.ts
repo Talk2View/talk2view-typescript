@@ -235,6 +235,36 @@ describe("a tool handler whose turn is stopped", () => {
   });
 });
 
+describe('onSettled', () => {
+  it('fires once per call, after the null progress, saying whether the handler reported', async () => {
+    const order: string[] = [];
+    const onSettled = vi.fn((e: { toolName: string; reported: boolean }) => order.push(`settled:${e.reported}`));
+    const tools = new T2VTools(fakeClient(), {
+      onProgress: (e) => order.push(e.progress ? 'progress' : 'null'),
+      onSettled,
+    });
+    await tools.register([
+      tool(async () => 'quiet'),
+      tool(async (_args, context) => {
+        context?.progress({ stage: 's', label: 'Working' });
+        return 'loud';
+      }, { name: 'loud_tool' }),
+    ]);
+
+    await tools.executeToolCall('slow_tool', {});
+    await tools.executeToolCall('loud_tool', {});
+    // A call that never runs a handler settles too, having reported nothing.
+    await tools.executeToolCall('missing_tool', {});
+
+    expect(onSettled.mock.calls.map(([e]) => e)).toEqual([
+      { toolName: 'slow_tool', reported: false },
+      { toolName: 'loud_tool', reported: true },
+      { toolName: 'missing_tool', reported: false },
+    ]);
+    expect(order).toEqual(['null', 'settled:false', 'progress', 'null', 'settled:true', 'settled:false']);
+  });
+});
+
 describe('in a chat turn', () => {
   const chunk = (extra: Partial<ChatCompletionChunk>): ChatCompletionChunk => ({
     id: 'c',
