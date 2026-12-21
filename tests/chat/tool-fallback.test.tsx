@@ -59,7 +59,8 @@ import { Talk2View } from '../../src/index';
 import { Talk2ViewChat } from '../../src/chat/chat';
 import { ChatProvider, type Talk2ViewChatProps } from '../../src/chat/provider';
 import { ToolFallback } from '../../src/chat/tool-fallback';
-import type { ChatEvent } from '../../src/types';
+import { createToolProgressStore } from '../../src/chat/tool-progress';
+import type { ChatEvent, ToolProgress } from '../../src/types';
 
 beforeAll(() => {
   class RO {
@@ -182,6 +183,155 @@ describe('a tool call that is still running', () => {
   it('falls back to a plain "Working…" when the host describes nothing', async () => {
     await running({});
     expect(await screen.findByText('Working…')).toBeTruthy();
+  });
+
+  /** What the SDK emits while a client tool reports progress, or settles (`null`). */
+  const report = async (
+    t2v: Talk2View,
+    progress: ToolProgress | null,
+    callId = 1,
+    toolName = 'insert_text',
+  ) => {
+    await act(async () => {
+      (
+        t2v as unknown as { emitter: { emit: (e: string, p: unknown) => void } }
+      ).emitter.emit('toolProgress', { toolName, callId, progress });
+    });
+  };
+  const describing = {
+    describeToolActivity: (name: string, args?: Record<string, unknown>) =>
+      name === 'insert_text' ? `Inserting ${String(args?.chars)} characters` : null,
+  };
+
+  it('a running call shows the progress label instead of the activity text', async () => {
+    const t2v = await running(describing);
+    await screen.findByText('Inserting 240 characters');
+
+    await report(t2v, { stage: 'reading', label: 'Reading the scan' });
+
+    expect(screen.getByText('Reading the scan')).toBeTruthy();
+    expect(screen.queryByText('Inserting 240 characters')).toBeNull();
+    // The spinner and the seconds counter stay.
+    expect(screen.getByText(/^\d+s$/)).toBeTruthy();
+    // A stage change is announced politely; nothing here interrupts.
+    expect(screen.getByText('Reading the scan').getAttribute('aria-live')).toBe('polite');
+    // No expected duration, no bar.
+    expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+
+  it('a progress bar counts elapsed time against expectedSeconds', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const t2v = await running({});
+    await report(t2v, {
+      stage: 'analysing',
+      label: 'Analysing',
+      startedAt: Date.now() - 30_000,
+      expectedSeconds: 150,
+    });
+
+    const bar = screen.getByRole('progressbar');
+    expect(bar.getAttribute('aria-valuenow')).toBe('30');
+    expect(bar.getAttribute('aria-valuemin')).toBe('0');
+    expect(bar.getAttribute('aria-valuemax')).toBe('150');
+    expect(screen.getByText('0:30 / ~2:30')).toBeTruthy();
+
+    // It ticks once a second on its own: no update from the tool needed.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('31');
+    expect(screen.getByText('0:31 / ~2:30')).toBeTruthy();
+  });
+
+  it('past 1.3 times the expected start the bar says it is taking longer than usual', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const t2v = await running({});
+    await report(t2v, {
+      stage: 'analysing',
+      label: 'Analysing',
+      startedAt: Date.now() - 200_000,
+      expectedSeconds: 150,
+    });
+
+    const bar = screen.getByRole('progressbar');
+    expect(bar.hasAttribute('aria-valuenow')).toBe(false);
+    expect(screen.getByText('Taking longer than usual')).toBeTruthy();
+    expect(screen.queryByText(/~2:30/)).toBeNull();
+  });
+
+  it('streamed text renders under the row as markdown', async () => {
+    const t2v = await running({});
+    await report(t2v, { stage: 'writing', label: 'Writing', text: '**Findings**' });
+
+    const row = document.querySelector('.t2v-tool-activity')!;
+    await waitFor(() => expect(row.querySelector('strong')?.textContent).toBe('Findings'));
+    // Streamed text is not a live region: it would be read out token by token.
+    expect(row.querySelector('strong')!.closest('[aria-live]')).toBeNull();
+  });
+
+  it('without progress the row is unchanged', async () => {
+    await running(describing);
+    const label = await screen.findByText('Inserting 240 characters');
+    expect(label.hasAttribute('aria-live')).toBe(false);
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(document.querySelector('.t2v-tool-progress')).toBeNull();
+  });
+
+  it("the row clears when the call's null arrives and ignores a null from another callId", async () => {
+    const t2v = await running(describing);
+    await report(t2v, { stage: 'reading', label: 'Reading the scan' }, 7);
+
+    // An earlier call of the same tool settling must not wipe this one.
+    await report(t2v, null, 6);
+    expect(screen.getByText('Reading the scan')).toBeTruthy();
+
+    await report(t2v, null, 7);
+    expect(screen.queryByText('Reading the scan')).toBeNull();
+    expect(screen.getByText('Inserting 240 characters')).toBeTruthy();
+  });
+});
+
+describe('the tool progress store', () => {
+  type Listener = (e: { toolName: string; callId: number; progress: ToolProgress | null }) => void;
+  const fakeClient = () => {
+    const listeners = new Set<Listener>();
+    return {
+      on: (_event: 'toolProgress', cb: Listener) => {
+        listeners.add(cb);
+        return () => listeners.delete(cb);
+      },
+      emit: (e: Parameters<Listener>[0]) => listeners.forEach((cb) => cb(e)),
+      size: () => listeners.size,
+    };
+  };
+
+  it('tells only the rows of the tool that reported', () => {
+    const client = fakeClient();
+    const store = createToolProgressStore(client as never);
+    const off = store.connect();
+    const a = vi.fn();
+    const b = vi.fn();
+    store.subscribe('scan', a);
+    store.subscribe('other', b);
+
+    const update = { stage: 's', label: 'Scanning' };
+    client.emit({ toolName: 'scan', callId: 1, progress: update });
+    expect(store.get('scan')).toBe(update);
+    expect(store.get('other')).toBeNull();
+    expect(a).toHaveBeenCalledTimes(1);
+    expect(b).not.toHaveBeenCalled();
+
+    // A null for another call changes nothing and wakes nobody.
+    client.emit({ toolName: 'scan', callId: 2, progress: null });
+    expect(store.get('scan')).toBe(update);
+    expect(a).toHaveBeenCalledTimes(1);
+
+    client.emit({ toolName: 'scan', callId: 1, progress: null });
+    expect(store.get('scan')).toBeNull();
+    expect(a).toHaveBeenCalledTimes(2);
+
+    off();
+    expect(client.size()).toBe(0);
   });
 });
 

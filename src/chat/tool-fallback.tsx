@@ -6,7 +6,9 @@
  *
  * Three states:
  *  - running — an activity row: what the host says the agent is doing
- *    (`describeToolActivity`) and how long it has been at it;
+ *    (`describeToolActivity`) and how long it has been at it; when the tool
+ *    reports progress (`context.progress`), its label instead, with the
+ *    elapsed-time bar and any streamed text under the row;
  *  - waiting on the end-user — the approval card: allow once, always allow, or
  *    deny with a reason, with the arguments editable first, and a warning above
  *    the buttons for a tool the host marks as changing the end-user's work;
@@ -44,6 +46,8 @@ import { Button } from './ui/button.js';
 import { Textarea } from './ui/textarea.js';
 import { cn } from './lib/cn.js';
 import { useChatContext } from './provider.js';
+import { useToolProgress } from './tool-progress.js';
+import { ToolProgressView } from './tool-progress-view.js';
 
 /** True while this tool call is the one the end-user has to decide on. */
 const awaitingDecision = (p: ToolCallMessagePartProps) =>
@@ -125,9 +129,12 @@ function useElapsedSeconds(): number {
 }
 
 function RunningCall({ toolName, args, argsText }: ToolCallMessagePartProps) {
-  const { behaviour } = useChatContext();
+  const { behaviour, toolProgress } = useChatContext();
   const [open, setOpen] = useState(false);
   const seconds = useElapsedSeconds();
+  // What the tool itself reports (`context.progress`) outranks the host's
+  // description of the call. Without a report the row is exactly as before.
+  const progress = useToolProgress(toolProgress, toolName);
   const activity = behaviour.current.describeToolActivity?.(toolName, args) ?? null;
 
   return (
@@ -137,11 +144,17 @@ function RunningCall({ toolName, args, argsText }: ToolCallMessagePartProps) {
           aria-hidden="true"
           className="size-4 shrink-0 animate-spin [animation-duration:0.6s] motion-reduce:animate-none"
         />
-        <span className="shimmer motion-reduce:animate-none inline-block text-start leading-none">
-          {activity ?? 'Working…'}
+        {/* A stage change is announced, politely; the label changes per stage,
+            not per token, so this stays quiet while text streams. */}
+        <span
+          aria-live={progress ? 'polite' : undefined}
+          className="shimmer motion-reduce:animate-none inline-block text-start leading-none"
+        >
+          {progress?.label || (activity ?? 'Working…')}
         </span>
         <span className="text-muted-foreground text-xs tabular-nums">{seconds}s</span>
       </CollapsibleTrigger>
+      {progress ? <ToolProgressView progress={progress} /> : null}
       <ToolFallbackContent>
         <ToolFallbackArgs argsText={prettyArgs(args, argsText)} />
       </ToolFallbackContent>
