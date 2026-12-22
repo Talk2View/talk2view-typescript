@@ -6,7 +6,12 @@
  *
  * Three states:
  *  - running — an activity row: what the host says the agent is doing
- *    (`describeToolActivity`) and how long it has been at it;
+ *    (`describeToolActivity`) and how long it has been at it; when the tool
+ *    reports progress (`context.progress`), its label instead, with the
+ *    elapsed-time bar and any streamed text under the row. Every client tool
+ *    has this row while its handler runs, asked-for or not. One that reported
+ *    progress keeps the row after it settles, with its last report and no
+ *    spinner, until the turn moves on;
  *  - waiting on the end-user — the approval card: allow once, always allow, or
  *    deny with a reason, with the arguments editable first, and a warning above
  *    the buttons for a tool the host marks as changing the end-user's work;
@@ -44,6 +49,8 @@ import { Button } from './ui/button.js';
 import { Textarea } from './ui/textarea.js';
 import { cn } from './lib/cn.js';
 import { useChatContext } from './provider.js';
+import { useToolProgress } from './tool-progress.js';
+import { ToolProgressView } from './tool-progress-view.js';
 
 /** True while this tool call is the one the end-user has to decide on. */
 const awaitingDecision = (p: ToolCallMessagePartProps) =>
@@ -125,23 +132,51 @@ function useElapsedSeconds(): number {
 }
 
 function RunningCall({ toolName, args, argsText }: ToolCallMessagePartProps) {
-  const { behaviour } = useChatContext();
+  const { behaviour, toolProgress } = useChatContext();
   const [open, setOpen] = useState(false);
   const seconds = useElapsedSeconds();
+  // What the tool itself reports (`context.progress`) outranks the host's
+  // description of the call. Without a report the row is exactly as before.
+  // After the call settles, its last report stays until the row stops running.
+  const reported = useToolProgress(toolProgress, toolName);
+  const progress = reported?.progress ?? null;
+  const settled = reported?.settledAt != null;
+  // Settled: the tool is done and the answer is on its way. Nothing on the row
+  // says "busy" any more: no spinner, no shimmer, and the counter stops.
+  const [settledSeconds, setSettledSeconds] = useState<number | null>(null);
+  if (settled && settledSeconds === null) setSettledSeconds(seconds);
+  if (!settled && settledSeconds !== null) setSettledSeconds(null);
   const activity = behaviour.current.describeToolActivity?.(toolName, args) ?? null;
 
   return (
     <ToolFallbackRoot open={open} onOpenChange={setOpen} className="t2v-tool-activity">
       <CollapsibleTrigger className="aui-tool-fallback-trigger text-muted-foreground hover:text-foreground flex w-fit origin-left items-center gap-2 py-1.5 text-sm transition-[color,scale] active:scale-[0.98]">
-        <LoaderIcon
-          aria-hidden="true"
-          className="size-4 shrink-0 animate-spin [animation-duration:0.6s] motion-reduce:animate-none"
-        />
-        <span className="shimmer motion-reduce:animate-none inline-block text-start leading-none">
-          {activity ?? 'Working…'}
+        {settled ? (
+          <span aria-hidden="true" className="t2v-tool-settled size-4 shrink-0" />
+        ) : (
+          <LoaderIcon
+            aria-hidden="true"
+            className="size-4 shrink-0 animate-spin [animation-duration:0.6s] motion-reduce:animate-none"
+          />
+        )}
+        {/* A stage change is announced, politely; the label changes per stage,
+            not per token, so this stays quiet while text streams. The region is
+            always there: one created in the same commit as its first change is
+            skipped by screen readers, and the first label is often the only one.
+            Without progress the text never changes mid-call, so nothing extra
+            is read. */}
+        <span
+          aria-live="polite"
+          className={cn(
+            !settled && 'shimmer motion-reduce:animate-none',
+            'inline-block text-start leading-none',
+          )}
+        >
+          {progress?.label || (activity ?? 'Working…')}
         </span>
-        <span className="text-muted-foreground text-xs tabular-nums">{seconds}s</span>
+        <span className="text-muted-foreground text-xs tabular-nums">{settledSeconds ?? seconds}s</span>
       </CollapsibleTrigger>
+      {progress ? <ToolProgressView progress={progress} settledAt={reported?.settledAt ?? null} /> : null}
       <ToolFallbackContent>
         <ToolFallbackArgs argsText={prettyArgs(args, argsText)} />
       </ToolFallbackContent>

@@ -76,6 +76,24 @@ export class SessionError extends T2VError {
   }
 }
 
+/**
+ * A streamed direct model call (`completionsStream`) failed after it opened.
+ * `errorType` is the engine's error type (`rate_limited`, `upstream_error`,
+ * `upstream_timeout`, ...), or `'timeout'` when the caller's timeout passed, or
+ * `'network'` when the connection dropped before the stream finished.
+ */
+export class CompletionStreamError extends T2VError {
+  constructor(
+    message: string,
+    public readonly errorType: string,
+    public readonly status: number | null = null,
+    requestId?: string,
+  ) {
+    super(message, errorType, status ?? undefined, undefined, undefined, { requestId });
+    this.name = 'CompletionStreamError';
+  }
+}
+
 export class NetworkError extends T2VError {
   constructor(message: string) {
     super(message, 'network_error');

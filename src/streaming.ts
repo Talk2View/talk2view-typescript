@@ -9,6 +9,8 @@ import type { ChatCompletionChunk } from './types.js';
  */
 export async function* decodeSSEStream(
   response: Response,
+  /** Called when the stream's `[DONE]` terminator is read. */
+  onDone?: () => void,
 ): AsyncGenerator<ChatCompletionChunk> {
   const body = response.body;
   if (!body) {
@@ -49,6 +51,7 @@ export async function* decodeSSEStream(
         let data = trimmed.slice(5);
         if (data.startsWith(' ')) data = data.slice(1);
         if (data === '[DONE]') {
+          onDone?.();
           return;
         }
 

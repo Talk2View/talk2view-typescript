@@ -28,6 +28,7 @@ import { assertOneAssistantUi } from './lib/guard.js';
 import { useGuestLimits, type GuestLimits } from './auth-gate.js';
 import { PortalHostContext, useCreatePortalHost } from './lib/portal-host.js';
 import { createDictationPhaseStore, type DictationPhaseStore } from './lib/dictation-phase.js';
+import { createToolProgressStore, type ToolProgressStore } from './tool-progress.js';
 import { useConversations } from './lib/use-conversations.js';
 import { useSkills, type SkillsStore } from './lib/use-skills.js';
 
@@ -157,6 +158,8 @@ export interface Talk2ViewChatContextValue {
   /** The end-user's own skills, and what is sent with their chats. */
   skills: SkillsStore;
   dictation: DictationPhaseStore;
+  /** What each running client tool last reported, for its row in the thread. */
+  toolProgress: ToolProgressStore;
   /**
    * Whether the integrator asked for dark mode, i.e. `className` carries
    * `dark`. Read by anything that renders OUTSIDE the chat's own element — see
@@ -316,6 +319,8 @@ export function ChatProvider({ children, ...props }: ChatProviderProps): ReactNo
   }, [client]);
 
   const dictation = useMemo(() => createDictationPhaseStore(), []);
+  const toolProgress = useMemo(() => createToolProgressStore(client), [client]);
+  useEffect(() => toolProgress.connect(), [toolProgress]);
   const { preferences, updatePreferences } = useUserPreferences();
 
   // When the engine refuses the stored effort (or gates it), store what it will
@@ -434,12 +439,13 @@ export function ChatProvider({ children, ...props }: ChatProviderProps): ReactNo
       limits,
       skills,
       dictation,
+      toolProgress,
       dark,
       behaviour,
       modelNotice,
       dismissModelNotice,
     }),
-    [client, partnerConfig, configSettled, features, welcome, portalHost, limits, skills, dictation, dark, modelNotice, dismissModelNotice],
+    [client, partnerConfig, configSettled, features, welcome, portalHost, limits, skills, dictation, toolProgress, dark, modelNotice, dismissModelNotice],
   );
 
   return (

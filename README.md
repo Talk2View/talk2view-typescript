@@ -743,6 +743,28 @@ It needs a signed-in end-user: for a guest the engine answers with a `T2VError`
 whose `type` is `sign_in_required`. One call asks for one reply, with
 `max_tokens` up to 16384.
 
+To show the reply as it is written, use `t2v.completionsStream()`. It takes the same body and yields `text` and `reasoning` deltas, then one `done` event. `timeout` (ms) bounds the whole stream, and `signal` ends it early:
+
+```typescript
+import { CompletionStreamError } from '@talk2view/sdk';
+
+const controller = new AbortController();
+try {
+  for await (const event of t2v.completionsStream(
+    { model: 'gemini-3.8-flash', messages: [{ role: 'user', content: 'Hello' }] },
+    { signal: controller.signal, timeout: 120_000 },
+  )) {
+    if (event.type === 'text') output += event.delta;
+    else if (event.type === 'done') console.log(event.finishReason);
+  }
+} catch (err) {
+  // A failure after the stream opens is a CompletionStreamError: errorType is
+  // the engine's error type, 'timeout' or 'network'.
+  if (err instanceof CompletionStreamError) console.error(err.errorType, err.status);
+  else throw err;
+}
+```
+
 #### `t2v.createSession()` / `t2v.getSession()`
 
 For advanced use cases where you need direct session control. `createSession()`
@@ -815,7 +837,7 @@ const myTool: ClientTool = {
 | `parameters.required` | `string[]` | No | Required argument names |
 | `return_direct` | `boolean` | No | Skip AI post-processing (default: `false`) |
 | `timeoutMs` | `number` | No | How long `execute` may run before the call is answered with an error (default: `T2VConfig.toolTimeoutMs`, 60000). `0` or `Infinity` means no limit. Kept on the client, never sent to the engine. |
-| `execute` | `(args, context?) => Promise<string>` | Yes* | Local execution handler. `context.signal` aborts when the call times out. |
+| `execute` | `(args, context?) => Promise<string>` | Yes* | Local execution handler. `context.signal` aborts when the call times out or the end-user stops the turn. |
 
 *`execute` is required on `ClientTool`. If using `ClientToolSchema` with `t2v.tools.handle()`, provide the handler separately.
 
@@ -852,7 +874,9 @@ The `execute` function receives the AI's arguments as a `Record<string, unknown>
 
 A handler that never settles (a request that stalls, a dialog nobody answers) would hold the turn, or a voice reply, open forever. So each call has a time limit: 60 seconds unless the tool's `timeoutMs` or `T2VConfig.toolTimeoutMs` says otherwise, and `0` or `Infinity` turns it off. When it runs out, the agent gets `{"error":"Tool \"name\" timed out after 60 s"}` as an error result, the same shape as a thrown error, and the turn goes on.
 
-The handler's second argument carries an `AbortSignal` that is aborted at that moment (its `reason` is a `TimeoutError` `DOMException`). Whatever the handler returns afterwards is ignored and never sent, so use the signal to stop the work:
+The handler's second argument carries an `AbortSignal` that is aborted at that moment (its `reason` is a `TimeoutError` `DOMException`). Whatever the handler returns afterwards is ignored and never sent, so use the signal to stop the work.
+
+The same signal aborts when the end-user stops the turn (the chat's Stop button, `t2v.stop()`, or a `signal` passed to a session's `sendMessage`), with an `AbortError` `DOMException` as its `reason`. The call settles at once as cancelled, and nothing is sent to the engine: the turn is over. A session stream you iterate yourself simply ends.
 
 ```typescript
 const lookup: ClientTool = {
@@ -872,6 +896,21 @@ const lookup: ClientTool = {
 ```
 
 The limit covers the handler only. A tool with `permission` waits for the end-user's approval first, and that wait is not counted: in the chat the approval card waits until it is answered, and in a voice call an unanswered card is declined after 25 seconds by its own timer. The handler's limit starts once the call is approved. A `permission` callback is not timed either.
+
+### Progress
+
+A handler that takes a while can tell the end-user how far it has got with `context.progress(update)`. The chat shows the latest update on the tool's running row; updates sent after the call settles are ignored. Every client tool has a running row while its handler runs, whether or not it asked the end-user first. A call that reported nothing is finished as soon as its handler settles. A call that reported progress keeps its row after it settles, with its last update, the bar stopped at the final time and no spinner, until the turn moves on, so a `return_direct` tool's streamed `text` stays on screen until the answer arrives. `t2v.on('toolProgress', ({ toolName, callId, progress }) => ...)` reports the same updates, and `progress: null` once when the call settles.
+
+```typescript
+execute: async (args, context) => {
+  const startedAt = Date.now();
+  context?.progress({ stage: 'render', label: 'Rendering the report', startedAt, expectedSeconds: 90 });
+  const report = await renderReport(args);
+  return JSON.stringify(report);
+},
+```
+
+`label` is the text shown. `startedAt` (epoch ms) and `expectedSeconds` add a progress bar with the elapsed and expected time, and a note once the call runs well past it. `text` streams markdown into the row as it arrives. `stage` and `detail` are there for your own use.
 
 ---
 

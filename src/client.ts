@@ -345,6 +345,7 @@ export class T2VClient {
     endpoint: string,
     body: object,
     externalSignal?: AbortSignal,
+    onDone?: () => void,
   ): AsyncGenerator<ChatCompletionChunk> {
     const headers = this.buildHeaders(true, { 'Content-Type': 'application/json' });
     const serializedBody = JSON.stringify(body);
@@ -386,7 +387,7 @@ export class T2VClient {
     clearTimeout(timer);
 
     try {
-      yield* decodeSSEStream(response);
+      yield* decodeSSEStream(response, onDone);
     } finally {
       externalSignal?.removeEventListener('abort', onExternalAbort);
     }

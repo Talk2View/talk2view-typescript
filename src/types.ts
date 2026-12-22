@@ -294,6 +294,26 @@ export interface ChatCompletionChunk {
   model_switched?: ModelSwitchedWire;
 }
 
+/** Body of a direct model call (`completions` / `completionsStream`). */
+export interface CompletionsBody {
+  model: string;
+  /**
+   * Only for a model whose `reasoning_efforts` lists it. The engine ignores
+   * it for a model with no effort control and answers 400
+   * `reasoning_effort_not_supported` for a value the model does not list.
+   */
+  reasoning_effort?: ReasoningEffort;
+  messages: Array<{ role: string; content: unknown }>;
+  max_tokens?: number;
+  temperature?: number;
+}
+
+/** One event of a streamed direct model call. */
+export type CompletionStreamEvent =
+  | { type: 'text'; delta: string }
+  | { type: 'reasoning'; delta: string }
+  | { type: 'done'; model: string | null; finishReason: string | null };
+
 // ── Chat Events (public API) ──
 
 export type ChatEvent =
@@ -402,11 +422,31 @@ export interface ClientToolSchema {
 /** What a tool handler is given besides its arguments. */
 export interface ToolCallContext {
   /**
-   * Aborted when the call runs out of time. A result the handler returns after
-   * that is ignored, so stop the work it was doing: pass the signal to `fetch`,
-   * close a dialog it opened.
+   * Aborted when the call runs out of time, or when the end-user stops the
+   * turn. A result the handler returns after that is ignored, so stop the work
+   * it was doing: pass the signal to `fetch`, close a dialog it opened.
    */
   signal: AbortSignal;
+  /**
+   * Report how far a long-running call has got. The chat UI shows the latest
+   * update on the call's row. A call that reported progress keeps its row,
+   * with the last update, after it settles until the turn moves on. Updates
+   * sent after the call settles are ignored.
+   */
+  progress: (update: ToolProgress) => void;
+}
+
+/** What a running client tool tells the user about its work. */
+export interface ToolProgress {
+  /** A short machine-readable name for the current step. */
+  stage: string;
+  /** What to show the user for this step. */
+  label: string;
+  detail?: string;
+  /** When the work started, in epoch milliseconds. */
+  startedAt?: number;
+  expectedSeconds?: number;
+  text?: string;
 }
 
 /**
@@ -629,6 +669,8 @@ export interface T2VEventMap {
   threadIdChange: [string | null];
   alwaysAllowedChange: [ReadonlySet<string>];
   demoLimitReached: [];
+  /** A client tool reported progress; `progress: null` means the call has settled. */
+  toolProgress: [{ toolName: string; callId: number; progress: ToolProgress | null }];
   /** Anonymous sign-in was refused (partner setting, daily anonymous cap, or captcha). */
   anonymousUnavailable: [reason: string];
   /** A lost chat session was replaced; the turn was resent on the new one. */

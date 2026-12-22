@@ -246,7 +246,8 @@ describe('VoiceTurnRunner', () => {
     setupSend({ isAlwaysAllowed: () => true });
     await runner.ask('send it');
     expect(onApproval).not.toHaveBeenCalled();
-    expect(tools.executeToolCall).toHaveBeenCalledWith('send', { to: 'a' });
+    // The voice turn's signal goes with it: a call that ends cancels the tool.
+    expect(tools.executeToolCall).toHaveBeenCalledWith('send', { to: 'a' }, expect.any(AbortSignal));
   });
 
   it('a resumed stream can raise another approval, and the text adds up across the resumes', async () => {
