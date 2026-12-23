@@ -238,7 +238,7 @@ describe("a tool handler whose turn is stopped", () => {
 describe('onSettled', () => {
   it('fires once per call, after the null progress, saying whether the handler reported', async () => {
     const order: string[] = [];
-    const onSettled = vi.fn((e: { toolName: string; reported: boolean }) => order.push(`settled:${e.reported}`));
+    const onSettled = vi.fn((e: { toolName: string; reported: boolean; result?: string }) => order.push(`settled:${e.reported}`));
     const tools = new T2VTools(fakeClient(), {
       onProgress: (e) => order.push(e.progress ? 'progress' : 'null'),
       onSettled,
@@ -257,11 +257,33 @@ describe('onSettled', () => {
     await tools.executeToolCall('missing_tool', {});
 
     expect(onSettled.mock.calls.map(([e]) => e)).toEqual([
-      { toolName: 'slow_tool', reported: false },
-      { toolName: 'loud_tool', reported: true },
-      { toolName: 'missing_tool', reported: false },
+      { toolName: 'slow_tool', reported: false, result: 'quiet', isError: false, returnDirect: false },
+      { toolName: 'loud_tool', reported: true, result: 'loud', isError: false, returnDirect: false },
+      {
+        toolName: 'missing_tool',
+        reported: false,
+        result: JSON.stringify({ error: 'Unknown tool: missing_tool' }),
+        isError: true,
+        returnDirect: false,
+      },
     ]);
     expect(order).toEqual(['null', 'settled:false', 'progress', 'null', 'settled:true', 'settled:false']);
+  });
+
+  it('says when the tool is return_direct, whose result the engine posts as the reply', async () => {
+    const onSettled = vi.fn();
+    const tools = new T2VTools(fakeClient(), { onSettled });
+    await tools.register([tool(async () => 'the answer', { name: 'direct_tool', return_direct: true })]);
+
+    await tools.executeToolCall('direct_tool', {});
+
+    expect(onSettled).toHaveBeenCalledWith({
+      toolName: 'direct_tool',
+      reported: false,
+      result: 'the answer',
+      isError: false,
+      returnDirect: true,
+    });
   });
 });
 

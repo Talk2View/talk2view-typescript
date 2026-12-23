@@ -39,9 +39,20 @@ export interface T2VToolsOptions {
   /**
    * Called once when an `executeToolCall` returns, however it ended (after the
    * `null` progress, for a call that ran), with whether its handler reported
-   * any progress while it ran.
+   * any progress while it ran, the result it returns, and whether the tool is
+   * `return_direct` (the engine then posts that result as the reply).
    */
-  onSettled?: (event: { toolName: string; reported: boolean }) => void;
+  onSettled?: (event: ToolSettledEvent) => void;
+}
+
+/** What `onSettled` is told when a call returns. */
+export interface ToolSettledEvent {
+  toolName: string;
+  reported: boolean;
+  /** The result sent to the engine; absent only if the call threw. */
+  result?: string;
+  isError?: boolean;
+  returnDirect?: boolean;
 }
 
 /** A limit in ms, or null for none: `0`, a negative number, `Infinity` or past what a timer can hold. */
@@ -309,13 +320,16 @@ export class T2VTools {
     signal?: AbortSignal,
   ): Promise<{ result: string; isError: boolean }> {
     let reported = false;
+    let outcome: { result: string; isError: boolean } | undefined;
     try {
-      return await this.execute(toolName, args, signal, () => {
+      outcome = await this.execute(toolName, args, signal, () => {
         reported = true;
       });
+      return outcome;
     } finally {
       try {
-        this.onSettled?.({ toolName, reported });
+        const returnDirect = this.schemas.some((s) => s.name === toolName && s.return_direct === true);
+        this.onSettled?.({ toolName, reported, ...outcome, returnDirect });
       } catch {
         // The listener is the client's bookkeeping; its bug is not a tool error.
       }

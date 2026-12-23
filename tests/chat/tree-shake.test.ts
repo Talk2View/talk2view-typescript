@@ -200,7 +200,11 @@ describe('what a consumer pays for the entry points they use', () => {
       expect(core.modules.has('dist/voice-elevenlabs.js')).toBe(false);
       expect(core.lazyModules.has('dist/voice-elevenlabs.js')).toBe(true);
 
-      // Raw fence: 47.9 KB against the 47.69 KB measured on 2026-12-22.
+      // Raw fence: 48.55 KB against the 48.33 KB measured on 2026-12-23.
+      // Re-based that day from 47.9 KB (47.69 measured) for keeping a tool's
+      // result on its finished row: the result in `onSettled`, cut to 2,000
+      // characters, and a note in place of a return_direct tool's result.
+      // Before that, 47.9 KB against the 47.69 KB measured on 2026-12-22.
       // Re-based that day from 47.4 KB (47.18 measured) for the ruling that
       // only a call that reported progress stays running after it settles:
       // the tools' `onSettled` hook and the client's bookkeeping of it.
@@ -221,8 +225,11 @@ describe('what a consumer pays for the entry points they use', () => {
       // Re-based on 2026-12-07 from 40.5 KB (40.15 measured on 2026-11-14) for the
       // retired-model fallback and its review fixes, on the same rule as the
       // gzip fence below.
-      expect(core.rawKB).toBeLessThan(47.9);
-      // Fence, not a budget: 14.95 KB gzip against the 14.88 KB measured on
+      expect(core.rawKB).toBeLessThan(48.55);
+      // Fence, not a budget: 15.2 KB gzip against the 15.12 KB measured on
+      // 2026-12-23, re-based that day from 14.95 KB (14.88 measured) for a
+      // tool's result on its finished row (raw fence, above). Before that,
+      // 14.95 KB gzip against the 14.88 KB measured on
       // 2026-12-22, re-based that day from 14.78 KB (14.71 measured) for the
       // progress-only running row (`onSettled`, as above). Before that,
       // 14.78 KB gzip against the 14.71 KB measured on 2026-12-22, re-based
@@ -254,7 +261,7 @@ describe('what a consumer pays for the entry points they use', () => {
       // the fence then, with a date, rather than widening it by reflex. The `t2v.voice` facade (~1.6 KB gzip) is in
       // core; the voice controller and the voice libraries stay lazy chunks
       // (asserted above).
-      expect(core.gzipKB).toBeLessThan(14.95);
+      expect(core.gzipKB).toBeLessThan(15.2);
     },
     120_000,
   );
