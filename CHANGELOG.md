@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.32.1] - 2026-12-23
+
+### Fixed
+
+- **A finished tool row in the packaged chat no longer shows an empty "Result:" box.** The SDK never kept what a client tool it ran returned, so every finished "Used tool" row opened to a "Result:" heading over an empty box. The row now shows the result the tool sent to the engine, cut to 2,000 characters with a note of how many more there were; the engine still gets all of it. A `return_direct` tool's row says "Shown below as the reply." in place of repeating the reply under it. A row with no result draws no box. The step's `result` (`DisplayMessage.steps`) carries the same text, and the tools' `onSettled` hook (`ToolSettledEvent`, now exported) is also told `result`, `isError` and `returnDirect`.
+
 ## [0.32.0] - 2026-12-22
 
 ### Added

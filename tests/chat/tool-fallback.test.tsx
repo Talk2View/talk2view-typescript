@@ -475,7 +475,7 @@ describe('a client tool the SDK runs without asking', () => {
   });
 
   it('a return_direct tool says its result is the reply, rather than repeating it', async () => {
-    await finishedRow({ result: '**MedGemma** says a lot', isError: false, returnDirect: true });
+    await finishedRow({ result: '**Findings** at length', isError: false, returnDirect: true });
     await waitFor(() => expect(resultText()).not.toBeNull());
     expect(resultText()).toBe('Shown below as the reply.');
   });
