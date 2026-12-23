@@ -130,7 +130,8 @@ describe('a client tool the SDK runs without asking', () => {
 
     answer.open();
     await turn;
-    expect(steps(t2v)).toEqual([{ name: 'read_scan', status: 'used', args: {} }]);
+    // A return_direct tool's row says its result is the reply, rather than repeating it.
+    expect(steps(t2v)).toEqual([{ name: 'read_scan', status: 'used', args: {}, result: 'Shown below as the reply.' }]);
     expect(t2v.messages.at(-1)!.content).toBe('The findings');
     expect(t2v.isLoading).toBe(false);
   });

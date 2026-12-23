@@ -346,10 +346,14 @@ describe('a client tool the SDK runs without asking', () => {
   };
 
   /** What the SDK's tools tell the client when a call returns: whether it reported progress. */
-  const settle = async (reported: boolean, toolName = 'read_scan') => {
+  const settle = async (
+    reported: boolean,
+    toolName = 'read_scan',
+    outcome: { result?: string; isError?: boolean; returnDirect?: boolean } = {},
+  ) => {
     const options = vi.mocked(T2VTools).mock.calls.at(-1)![1] as T2VToolsOptions;
     await act(async () => {
-      options.onSettled!({ toolName, reported });
+      options.onSettled!({ toolName, reported, ...outcome });
     });
   };
   const spinner = () => document.querySelector('.t2v-tool-activity .animate-spin');
@@ -435,6 +439,53 @@ describe('a client tool the SDK runs without asking', () => {
     await waitFor(() => expect(screen.getByText('Final answer')).toBeTruthy());
   });
 
+  /** Run one call that settles with `outcome`, let the answer arrive, and open its finished row. */
+  async function finishedRow(outcome: { result?: string; isError?: boolean; returnDirect?: boolean }) {
+    const t2v = newClient();
+    const answer = gate();
+    vi.spyOn(t2v, 'chat' as never).mockImplementation((() =>
+      (async function* () {
+        yield toolCall('read_scan', 'call-1');
+        await answer.opened;
+        yield { type: 'text', content: 'Final answer' } as ChatEvent;
+        yield done();
+      })()) as never);
+    await start(t2v);
+    await waitFor(() => expect(document.querySelector('.t2v-tool-activity')).not.toBeNull());
+    await settle(false, 'read_scan', outcome);
+    await act(async () => {
+      answer.open();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(screen.getByText('Final answer')).toBeTruthy());
+    fireEvent.click(await screen.findByText(/used tool/i));
+  }
+  const resultText = () => document.querySelector('.aui-tool-fallback-result-content')?.textContent ?? null;
+
+  it("the finished row shows what the tool returned", async () => {
+    await finishedRow({ result: 'Found 3 nodules', isError: false, returnDirect: false });
+    await waitFor(() => expect(screen.getByText('Result:')).toBeTruthy());
+    expect(resultText()).toBe('Found 3 nodules');
+  });
+
+  it('a long result is cut short and says how much is left out', async () => {
+    await finishedRow({ result: 'x'.repeat(2500), isError: false, returnDirect: false });
+    await waitFor(() => expect(resultText()).not.toBeNull());
+    expect(resultText()).toBe(`${'x'.repeat(2000)}\u2026 (500 more characters)`);
+  });
+
+  it('a return_direct tool says its result is the reply, rather than repeating it', async () => {
+    await finishedRow({ result: '**MedGemma** says a lot', isError: false, returnDirect: true });
+    await waitFor(() => expect(resultText()).not.toBeNull());
+    expect(resultText()).toBe('Shown below as the reply.');
+  });
+
+  it('a call with no result draws no empty Result box', async () => {
+    await finishedRow({ result: '', isError: false, returnDirect: false });
+    await waitFor(() => expect(document.querySelector('.aui-tool-fallback-args-root, .aui-tool-fallback-content')).not.toBeNull());
+    expect(screen.queryByText('Result:')).toBeNull();
+  });
+
   it("a later call of the same tool does not show the earlier call's report", async () => {
     const t2v = newClient();
     const second = gate();
@@ -501,6 +552,35 @@ describe('a client tool the SDK runs without asking', () => {
       answer.open();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
+  });
+
+  it("an approved tool's finished row shows what it returned", async () => {
+    const t2v = newClient();
+    const ran = gate();
+    scripted(t2v, [[approvalRequired('read_scan', 'call-1')]]);
+    vi.spyOn(t2v, 'respondToApproval' as never).mockImplementation((() =>
+      (async function* () {
+        await ran.opened;
+        yield { type: 'approval_result', toolName: 'read_scan', decision: 'once' } as ChatEvent;
+        yield done();
+      })()) as never);
+    await mount(t2v, {});
+    await screen.findByRole('button', { name: 'Allow once' });
+    await act(async () => {
+      void t2v.approveToolCall({ action: 'once' });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(document.querySelector('.t2v-tool-activity')).not.toBeNull());
+
+    await settle(false, 'read_scan', { result: 'Opened series 2', isError: false, returnDirect: false });
+    await act(async () => {
+      ran.open();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    fireEvent.click(await screen.findByText(/used tool/i));
+    await waitFor(() =>
+      expect(document.querySelector('.aui-tool-fallback-result-content')?.textContent).toBe('Opened series 2'),
+    );
   });
 
   it('an approved tool keeps its row the same way', async () => {

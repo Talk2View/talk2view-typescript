@@ -197,7 +197,8 @@ function FinishedCall({ toolName, args, argsText, result, status }: ToolCallMess
           argsText={prettyArgs(args, argsText)}
           className={cn(cancelled && 'opacity-60')}
         />
-        {!cancelled && <ToolFallbackResult result={result} />}
+        {/* A call with nothing to show (no result kept for it) draws no empty box. */}
+        {!cancelled && result !== '' && <ToolFallbackResult result={result} />}
       </ToolFallbackContent>
     </ToolFallbackRoot>
   );

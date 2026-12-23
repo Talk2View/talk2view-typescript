@@ -50,7 +50,7 @@ import { turnChoice, type ModelChoice } from './model-choice.js';
 import { getIsAnonymous, hasValidTokens } from './storage.js';
 import { T2VSession, buildUserContent } from './sessions.js';
 import { T2VSkills } from './skills.js';
-import { T2VTools, stripNullArgs } from './tools.js';
+import { T2VTools, stripNullArgs, type ToolSettledEvent } from './tools.js';
 import { T2VVoice } from './voice-facade.js';
 import type { AgentStatus, Attachment, AudioModelsResponse, ChatEvent, CompletionsBody, CompletionStreamEvent, ChatMessage, ConversationSnapshot, CreateSessionResponse, DisplayMessage, HumanDecision, PartnerConfig, PendingApproval, Model, ModelsResponse, ModelSwitched, ReasoningEffort, T2VConfig, T2VEventMap, ToolStep, TranscriptionResponse } from './types.js';
 
@@ -96,6 +96,28 @@ function isSessionGone(err: unknown): boolean {
     err.statusCode === 404 &&
     (err.type === 'not_found' || err.type === 'session_not_found')
   );
+}
+
+/** The most of a tool's result its finished row keeps; the engine gets all of it. */
+const STEP_RESULT_MAX_CHARS = 2000;
+
+/**
+ * What a finished row shows as the call's result. A `return_direct` tool's
+ * result is the reply under the row, so the row says so instead of repeating
+ * it; a long one is cut short, saying how much was left out.
+ */
+function stepResult(result: string, returnDirect: boolean): string {
+  if (returnDirect) return 'Shown below as the reply.';
+  if (result.length <= STEP_RESULT_MAX_CHARS) return result;
+  return `${result.slice(0, STEP_RESULT_MAX_CHARS)}\u2026 (${result.length - STEP_RESULT_MAX_CHARS} more characters)`;
+}
+
+/** Index of the newest `running` step of `toolName`, or -1. */
+function lastRunningStep(steps: ToolStep[] | undefined, toolName: string): number {
+  for (let i = (steps?.length ?? 0) - 1; i >= 0; i--) {
+    if (steps![i]!.name === toolName && steps![i]!.status === 'running') return i;
+  }
+  return -1;
 }
 
 /**
@@ -187,7 +209,7 @@ export class Talk2View {
   /** Aborts the in-flight response stream when the user stops generation. */
   private _streamAbort: AbortController | null = null;
   /** The turn being consumed hears here when a client tool it is running settles. */
-  private _onToolSettled: ((event: { toolName: string; reported: boolean }) => void) | null = null;
+  private _onToolSettled: ((event: ToolSettledEvent) => void) | null = null;
   /** True between stop() and stream teardown, so the abort isn't surfaced as an error. */
   private _stopped = false;
   private readonly emitter = new TypedEventEmitter<T2VEventMap>();
@@ -1221,8 +1243,23 @@ export class Talk2View {
       });
       ranStep = { id: currentId, index };
     };
-    const onToolSettled = ({ toolName, reported }: { toolName: string; reported: boolean }) => {
+    const onToolSettled = ({ toolName, reported, result, returnDirect }: ToolSettledEvent) => {
       if (epoch !== this._conversationEpoch) return;
+      // Keep what the call returned on its row, for the finished "Used tool"
+      // line: the row SDK ran (`ranStep`), else, on the approval path, the
+      // newest running row of that tool.
+      if (result !== undefined) {
+        const shown = stepResult(result, returnDirect === true);
+        const target = ranStep && this._messages.find((m) => m.id === ranStep!.id)?.steps?.[ranStep.index]?.name === toolName
+          ? ranStep
+          : { id: currentId, index: lastRunningStep(this._messages.find((m) => m.id === currentId)?.steps, toolName) };
+        if (target.index >= 0) {
+          this.updateAssistantMessage(target.id, (m) => ({
+            ...m,
+            steps: (m.steps ?? []).map((s, i) => (i === target.index ? { ...s, result: shown } : s)),
+          }));
+        }
+      }
       if (reported) {
         reportedTool = toolName;
         return;
@@ -1659,6 +1696,7 @@ export { T2VSession } from './sessions.js';
 export type { TurnOptions } from './sessions.js';
 export { T2VSkills } from './skills.js';
 export { T2VTools, DEFAULT_TOOL_TIMEOUT_MS } from './tools.js';
+export type { ToolSettledEvent } from './tools.js';
 /** @internal Exported for typing `t2v.on(...)`. Not part of the supported surface. */
 export { TypedEventEmitter } from './event-emitter.js';
 export { T2VError, CompletionStreamError, AuthenticationError, PartnerKeyError, SessionError, NetworkError, REASONING_EFFORT_RESET_MESSAGE } from './errors.js';
